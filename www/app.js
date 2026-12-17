@@ -89,6 +89,8 @@ function withDefaults(s) {
   if (typeof s.targetOmzetBulanan !== "number") s.targetOmzetBulanan = 0;
   if (typeof s.targetOmzetTahunan !== "number") s.targetOmzetTahunan = 0;
   if (typeof s.targetLababersihBulanan !== "number") s.targetLababersihBulanan = 0;
+  if (typeof s.npwp !== "string") s.npwp = "";
+  if (typeof s.npwpOwner !== "string") s.npwpOwner = "";
   if (!s.jamKerjaMulai) s.jamKerjaMulai = "08:00";
   if (!s.jamKerjaSelesai) s.jamKerjaSelesai = "17:00";
   if (typeof s.radiusProyekMeter !== "number") s.radiusProyekMeter = 500;
@@ -341,6 +343,7 @@ async function hydrateSensitiveFields(data) {
           sumberAsetTetapId: t.sumber_aset_tetap_id || "",
           sumberPribadiId: t.sumber_pribadi_id || "",
           sumberPinjamanId: t.sumber_pinjaman_id || "",
+          pajakMasa: t.pajak_masa || "",
           tipe: t.tipe, status: t.status, tanggal: t.tanggal, jumlah: t.jumlah,
           keterangan: t.keterangan || "", kategori: t.kategori || "", extra: t.extra || "", catatan: t.catatan || "",
           lampiranPath: t.lampiran_path || ""
@@ -1744,10 +1747,12 @@ function companyProfileToRow() {
     periode_terkunci: state.periodeTerkunci || "",
     gaji_owner: state.gajiOwner || {},
     alokasi_laba: state.alokasiLaba || {},
-    // Kolom pinjaman_bank (fix59) ikut dikirim; bila SQL-nya belum
-    // dijalankan, upsertKolomAdaptif melepas kolom ini tanpa menggagalkan
-    // sinkron profil (pinjaman sementara hanya tersimpan lokal).
+    // Kolom pinjaman_bank (fix59) & npwp/npwp_owner (fix60) ikut dikirim;
+    // bila SQL-nya belum dijalankan, upsertKolomAdaptif melepas kolom ini
+    // tanpa menggagalkan sinkron profil (data sementara hanya lokal).
     pinjaman_bank: state.pinjamanBank || [],
+    npwp: state.npwp || "",
+    npwp_owner: state.npwpOwner || "",
     updated_at: new Date().toISOString()
   };
 }
@@ -1810,10 +1815,11 @@ function kasUsahaTxnToRow(t) {
     lampiran_path: t.lampiranPath || null,
     created_by: (currentSyncUser && currentSyncUser.id) || targetCompanyId
   };
-  // Kolom sumber_pinjaman_id (fix59) dikirim kondisional: bila SQL-nya belum
-  // dijalankan, upsertKolomAdaptif melepas kolom ini tanpa menggagalkan
-  // sinkron transaksi kas.
+  // Kolom sumber_pinjaman_id (fix59) & pajak_masa (fix60) dikirim
+  // kondisional: bila SQL-nya belum dijalankan, upsertKolomAdaptif melepas
+  // kolom ini tanpa menggagalkan sinkron transaksi kas.
   if (t.sumberPinjamanId) row.sumber_pinjaman_id = t.sumberPinjamanId;
+  if (t.pajakMasa) row.pajak_masa = t.pajakMasa;
   return row;
 }
 async function mirrorKasUsahaUpsert(t, existing) {
@@ -2203,6 +2209,8 @@ async function buildStateFromRelational(companyId) {
     gajiOwner: (profileRow && profileRow.gaji_owner) || {},
     alokasiLaba: (profileRow && profileRow.alokasi_laba) || {},
     pinjamanBank: (profileRow && profileRow.pinjaman_bank) || [],
+    npwp: (profileRow && profileRow.npwp) || "",
+    npwpOwner: (profileRow && profileRow.npwp_owner) || "",
     klien: klienRows.map(rowToKlien),
     ahsp: ahspRows.map(rowToAhsp),
     proyekRab: rabRows.map(rowToRab),
@@ -8459,6 +8467,207 @@ document.getElementById("pjk_exportCsv").addEventListener("click", () => {
   downloadFile(`rekap_pajak_${mulai}_${selesai}.csv`, lines.join("\n"), "text/csv");
 });
 
+// ===== Pajak & SPT Tahunan (permintaan Owner 17/12) =====
+// Owner bingung urusan pajak (PPh Final UMKM 0,5%, SPT badan CV + SPT
+// pribadi, dan ke depan faktur pajak). Tab "Pajak & SPT Tahunan" di
+// Laporan Keuangan merekap OTOMATIS dari data yang sudah ada:
+// - Omzet DITERIMA per bulan (Kas Masuk kategori Pendapatan*) -> PPh Final
+//   0,5% terutang per masa; setoran dicatat lewat tombol 💸 sebagai Kas
+//   Keluar kategori "Pajak PPh Final" bertaut masa pajak (pajakMasa),
+//   jadi kelihatan bulan mana yang belum disetor.
+// - Ringkasan SPT 1771 (badan) & 1770 (pribadi Owner) + panduan singkat
+//   kolom mana diisi apa. Ini alat bantu, bukan pengganti konsultan pajak.
+const KATEGORI_PAJAK_PPH_FINAL = "Pajak PPh Final";
+const NAMA_BULAN_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+function omzetDiterimaBulan(masa) {
+  return state.kasUsaha.transactions
+    .filter(t => t.tipe === "Masuk" && (t.status || "lunas") === "lunas" &&
+      (t.kategori || "").startsWith("Pendapatan") && (t.tanggal || "").startsWith(masa))
+    .reduce((s, t) => s + (t.jumlah || 0), 0);
+}
+function pphFinalDisetorMasa(masa) {
+  return state.kasUsaha.transactions
+    .filter(t => t.tipe === "Keluar" && t.kategori === KATEGORI_PAJAK_PPH_FINAL &&
+      (t.status || "lunas") !== "menunggu_persetujuan" && t.pajakMasa === masa)
+    .reduce((s, t) => s + Math.max(0, t.jumlah || 0), 0);
+}
+function computeRekapPphTahun(tahun) {
+  const bulanList = [];
+  for (let m = 1; m <= 12; m++) {
+    const masa = `${tahun}-${String(m).padStart(2, "0")}`;
+    const omzet = omzetDiterimaBulan(masa);
+    bulanList.push({ masa, omzet, terutang: Math.round(omzet * 0.5 / 100), disetor: pphFinalDisetorMasa(masa) });
+  }
+  const total = k => bulanList.reduce((s, b) => s + b[k], 0);
+  return { bulanList, totalOmzet: total("omzet"), totalTerutang: total("terutang"), totalDisetor: total("disetor") };
+}
+function sptTahunTerpilih() {
+  const el = document.getElementById("spt_tahun");
+  if (!el.value) el.value = hariIniIso().slice(0, 4);
+  return el.value;
+}
+function priveOwnerTahun(tahun) {
+  return state.kasPribadi.transactions
+    .filter(t => t.tipe === "Masuk" && t.kategori === "Prive/Gaji Owner" && (t.tanggal || "").startsWith(String(tahun)))
+    .reduce((s, t) => s + (t.jumlah || 0), 0);
+}
+function gajiOwnerPerusahaanTahun(tahun) {
+  return state.kasUsaha.transactions
+    .filter(t => t.tipe === "Keluar" && (t.catatan || "").startsWith("auto-gaji-owner:") && (t.tanggal || "").startsWith(String(tahun)))
+    .reduce((s, t) => s + Math.max(0, t.jumlah || 0), 0);
+}
+function renderPajakSpt() {
+  const tbody = document.querySelector("#spt_bulanTable tbody");
+  if (!tbody) return;
+  const tahun = sptTahunTerpilih();
+  const rk = computeRekapPphTahun(tahun);
+  const bulanIni = hariIniIso().slice(0, 7);
+  tbody.innerHTML = rk.bulanList.map(b => {
+    const belum = Math.max(0, b.terutang - b.disetor);
+    const masaDepan = b.masa > bulanIni;
+    let status;
+    if (!b.omzet && !b.disetor) status = '<span class="muted">—</span>';
+    else if (belum <= 0) status = '<span class="badge badge-lunas">Disetor</span>';
+    else if (masaDepan) status = '<span class="muted">Berjalan</span>';
+    else status = `<span class="badge badge-pending">Belum setor ${rupiah(belum)}</span>`;
+    return `<tr>
+      <td>${NAMA_BULAN_ID[Number(b.masa.slice(5)) - 1]} ${tahun}</td>
+      <td class="num">${rupiah(b.omzet)}</td>
+      <td class="num">${rupiah(b.terutang)}</td>
+      <td class="num">${rupiah(b.disetor)}</td>
+      <td>${status}</td>
+      <td>${belum > 0 && !masaDepan ? `<button class="icon-btn" data-setor-pph="${b.masa}" title="Catat setoran PPh Final masa ini (otomatis jadi Kas Keluar bertaut masa pajak)">💸</button>` : ""}</td>
+    </tr>`;
+  }).join("") + `
+    <tr style="font-weight:700;"><td>Total ${tahun}</td><td class="num">${rupiah(rk.totalOmzet)}</td><td class="num">${rupiah(rk.totalTerutang)}</td><td class="num">${rupiah(rk.totalDisetor)}</td><td colspan="2">${rk.totalTerutang - rk.totalDisetor > 0 ? `Kurang setor ${rupiah(rk.totalTerutang - rk.totalDisetor)}` : ""}</td></tr>`;
+  const warn = document.getElementById("spt_pkpWarning");
+  if (rk.totalOmzet > 4800000000) {
+    warn.style.display = "block";
+    warn.style.color = "var(--danger, #b91c1c)";
+    warn.textContent = `⚠️ Peredaran bruto ${tahun} sudah ${rupiah(rk.totalOmzet)} — MELEBIHI Rp 4,8 miliar. Mulai tahun pajak berikutnya tidak boleh lagi memakai PPh Final 0,5% (pindah tarif umum Pasal 17 / 31E) dan wajib dikukuhkan sebagai PKP (memungut PPN 11% & menerbitkan faktur pajak lewat e-Faktur). Segera konsultasikan ke KPP/konsultan pajak.`;
+  } else if (rk.totalOmzet > 4300000000) {
+    warn.style.display = "block";
+    warn.style.color = "var(--warning, #b45309)";
+    warn.textContent = `⚠️ Peredaran bruto ${tahun} sudah ${rupiah(rk.totalOmzet)} — MENDEKATI batas Rp 4,8 miliar. Bila terlampaui, tahun berikutnya wajib tarif umum + PKP (PPN & faktur pajak). Mulai siapkan pembukuan akrual & konsultasi pajak.`;
+  } else {
+    warn.style.display = "none";
+  }
+  // --- Ringkasan SPT Badan (1771) ---
+  const lr = computeLabaRugi(`${tahun}-01-01`, `${tahun}-12-31`);
+  const penyusutan = Math.round(computePenyusutanPeriode(`${tahun}-01-01`, `${tahun}-12-31`));
+  const nr = computeNeraca(`${tahun}-12-31`);
+  const kurangSetor = Math.max(0, rk.totalTerutang - rk.totalDisetor);
+  document.getElementById("spt_badanRows").innerHTML = `
+    <div class="summary-row"><span>NPWP Perusahaan</span><strong>${escapeHtml(state.npwp || "— isi di Pengaturan")}</strong></div>
+    <div class="summary-row"><span>Peredaran Bruto ${tahun} (omzet diterima)</span><strong>${rupiah(rk.totalOmzet)}</strong></div>
+    <div class="summary-row"><span>PPh Final 0,5% Terutang</span><strong>${rupiah(rk.totalTerutang)}</strong></div>
+    <div class="summary-row"><span>PPh Final Sudah Disetor</span><strong>${rupiah(rk.totalDisetor)}</strong></div>
+    ${kurangSetor ? `<div class="summary-row"><span>Kurang Setor (lunasi sebelum lapor SPT)</span><strong class="bad">${rupiah(kurangSetor)}</strong></div>` : ""}
+    <div class="summary-row"><span>Laba Bersih Komersial ${tahun} (basis kas)</span><strong>${rupiah(lr.labaBersih)}</strong></div>
+    <div class="summary-row"><span>Laba setelah Penyusutan Aset Tetap</span><strong>${rupiah(lr.labaBersih - penyusutan)}</strong></div>
+    <div class="summary-row"><span>Posisi 31 Des ${tahun}: Total Aset</span><strong>${rupiah(nr.totalAset)}</strong></div>
+    <div class="summary-row"><span>Posisi 31 Des ${tahun}: Total Kewajiban (utang usaha + pinjaman bank)</span><strong>${rupiah(nr.totalKewajiban)}</strong></div>
+    <div class="summary-row total"><span>Posisi 31 Des ${tahun}: Modal</span><strong>${rupiah(nr.modalPemilik)}</strong></div>
+  `;
+  document.getElementById("spt_badanPanduan").innerHTML = `
+    <strong>Cara memakai angka ini di SPT 1771</strong> (CV dengan PPh Final UMKM 0,5% — PP 55/2022):<br>
+    1. Omzet & PPh final dilaporkan di <strong>Lampiran 1771-IV Bagian A (PPh Final)</strong> — baris "Penghasilan Usaha WP yang Memiliki Peredaran Bruto Tertentu": Dasar Pengenaan Pajak = Peredaran Bruto ${tahun}, PPh terutang = total 0,5% di atas.<br>
+    2. Karena seluruh omzet sudah kena PPh final, penghasilan usaha ini <strong>dikeluarkan</strong> dari penghitungan tarif umum — Penghasilan Kena Pajak di Induk 1771 umumnya <strong>NIHIL</strong> (kecuali ada penghasilan lain non-final).<br>
+    3. Lampirkan <strong>Laporan Keuangan</strong> (Laba Rugi & Neraca) — cetak dari tab Laba Rugi, tombol "Cetak Laporan Keuangan", periode 1 Januari–31 Desember ${tahun}.<br>
+    4. Daftar penyusutan ambil dari halaman <strong>Aset Tetap</strong>; daftar utang dari <strong>Utang Usaha & Pinjaman Bank</strong> di Kas Perusahaan.<br>
+    5. <strong>Batas waktu</strong>: PPh Final disetor tiap bulan paling lambat tanggal 15 bulan berikutnya (kode 411128-420); SPT Tahunan Badan dilapor paling lambat <strong>30 April</strong>.<br>
+    6. Jatah PPh Final 0,5% untuk badan CV maksimal <strong>4 tahun pajak</strong> sejak terdaftar (PP 55/2022) — setelah itu wajib pembukuan & tarif umum. Cek tahun terdaftar NPWP badan Anda.<br>
+    <em>Angka di sini basis kas (uang diterima). Rekap per-dokumen (basis tagihan) ada di tab Laba Rugi → "Rekap Pajak (PPN & PPh Final)" sebagai pembanding. Ini alat bantu — keputusan akhir tetap ikuti AR KPP/konsultan pajak Anda.</em>
+  `;
+  // --- Ringkasan SPT Pribadi Owner (1770) ---
+  const prive = priveOwnerTahun(tahun);
+  const gajiOwnerThn = gajiOwnerPerusahaanTahun(tahun);
+  document.getElementById("spt_pribadiRows").innerHTML = `
+    <div class="summary-row"><span>NPWP Pribadi Owner</span><strong>${escapeHtml(state.npwpOwner || "— isi di Pengaturan")}</strong></div>
+    <div class="summary-row"><span>Prive/Gaji Owner diterima ${tahun} (catatan Kas Pribadi)</span><strong>${rupiah(prive)}</strong></div>
+    <div class="summary-row"><span>Gaji Owner otomatis dicatat perusahaan ${tahun}</span><strong>${rupiah(gajiOwnerThn)}</strong></div>
+  `;
+  document.getElementById("spt_pribadiPanduan").innerHTML = `
+    <strong>Cara memakai angka ini di SPT 1770 Owner</strong> (sekutu CV):<br>
+    1. Bagian laba & gaji/prive yang diterima sekutu CV <strong>BUKAN objek PPh</strong> (Pasal 4 ayat (3) huruf i UU PPh) karena penghasilannya sudah dikenai pajak di CV — laporkan jumlahnya di <strong>Lampiran 1770-III Bagian B: Penghasilan yang Tidak Termasuk Objek Pajak</strong> (baris "bagian laba anggota CV").<br>
+    2. Jangan lupa isi <strong>daftar harta & kewajiban pribadi</strong> di Lampiran 1770-IV — termasuk kendaraan, rumah, saldo rekening, dan pinjaman bank atas nama pribadi.<br>
+    3. Penghasilan lain di luar CV (gaji tempat lain, sewa, bunga, dll.) tetap dilaporkan sesuai jenisnya.<br>
+    4. Batas lapor SPT Tahunan Orang Pribadi: <strong>31 Maret</strong>.<br>
+    <em>Pastikan angka prive konsisten dengan pencatatan Kas Pribadi (kategori "Prive/Gaji Owner").</em>
+  `;
+}
+document.getElementById("spt_tahun").addEventListener("change", renderPajakSpt);
+document.getElementById("spt_bulanTable").addEventListener("click", e => {
+  const btn = e.target.closest("[data-setor-pph]");
+  if (!btn) return;
+  const masa = btn.dataset.setorPph;
+  const omzet = omzetDiterimaBulan(masa);
+  const belum = Math.max(0, Math.round(omzet * 0.5 / 100) - pphFinalDisetorMasa(masa));
+  const label = `${NAMA_BULAN_ID[Number(masa.slice(5)) - 1]} ${masa.slice(0, 4)}`;
+  const jawab = prompt(`Catat setoran PPh Final 0,5% masa ${label}.\nSisa terutang ${rupiah(belum)}.\n\nMasukkan jumlah yang disetor (Rp):`, String(belum));
+  if (jawab === null) return;
+  const jumlah = parseNumberInput(jawab);
+  if (!(jumlah > 0)) { alert("Jumlah setoran harus lebih dari 0."); return; }
+  const tanggal = hariIniIso();
+  if (guardPeriodeTerkunci(tanggal)) return;
+  const txn = {
+    id: uid(), tipe: "Keluar", status: "lunas", tanggal, jumlah,
+    kategori: KATEGORI_PAJAK_PPH_FINAL, pajakMasa: masa,
+    keterangan: `Setor PPh Final 0,5% masa ${label}`,
+    catatan: "Otomatis dari tab Pajak & SPT Tahunan"
+  };
+  state.kasUsaha.transactions.push(txn);
+  mirrorKasUsahaUpsert(txn, null);
+  saveState();
+  renderAll();
+  alert(`Setoran PPh Final ${rupiah(jumlah)} masa ${label} tercatat sebagai Kas Keluar.`);
+});
+function buildRekapPajakTahunanPrintHtml(tahun) {
+  const rk = computeRekapPphTahun(tahun);
+  const lr = computeLabaRugi(`${tahun}-01-01`, `${tahun}-12-31`);
+  const nr = computeNeraca(`${tahun}-12-31`);
+  const kurangSetor = Math.max(0, rk.totalTerutang - rk.totalDisetor);
+  return `
+    ${invoiceLetterhead("REKAP PAJAK TAHUNAN — PPh FINAL UMKM 0,5%")}
+    <table class="meta-table" style="margin-bottom:14px;">
+      <tr><td>Tahun Pajak</td><td>:</td><td><strong>${escapeHtml(String(tahun))}</strong></td></tr>
+      ${state.npwp ? `<tr><td>NPWP</td><td>:</td><td><strong>${escapeHtml(state.npwp)}</strong></td></tr>` : ""}
+      <tr><td>Dasar</td><td>:</td><td>PP 55/2022 — PPh Final 0,5% dari peredaran bruto bulanan (basis kas: uang diterima)</td></tr>
+    </table>
+    <table class="doc-items">
+      <thead><tr><th>Masa</th><th class="r">Omzet Diterima</th><th class="r">PPh 0,5% Terutang</th><th class="r">Disetor</th></tr></thead>
+      <tbody>
+        ${rk.bulanList.map(b => `<tr><td>${NAMA_BULAN_ID[Number(b.masa.slice(5)) - 1]}</td><td class="r">${rupiah(b.omzet)}</td><td class="r">${rupiah(b.terutang)}</td><td class="r">${rupiah(b.disetor)}</td></tr>`).join("")}
+        <tr style="font-weight:700;"><td>Total</td><td class="r">${rupiah(rk.totalOmzet)}</td><td class="r">${rupiah(rk.totalTerutang)}</td><td class="r">${rupiah(rk.totalDisetor)}</td></tr>
+      </tbody>
+    </table>
+    <table class="doc-summary-table" style="margin-top:12px;">
+      <tr><td>Peredaran Bruto ${tahun}</td><td class="r">${rupiah(rk.totalOmzet)}</td></tr>
+      <tr><td>PPh Final Terutang</td><td class="r">${rupiah(rk.totalTerutang)}</td></tr>
+      <tr><td>PPh Final Disetor</td><td class="r">${rupiah(rk.totalDisetor)}</td></tr>
+      ${kurangSetor ? `<tr><td><strong>Kurang Setor</strong></td><td class="r"><strong>${rupiah(kurangSetor)}</strong></td></tr>` : ""}
+      <tr><td>Laba Bersih Komersial ${tahun} (basis kas)</td><td class="r">${rupiah(lr.labaBersih)}</td></tr>
+      <tr><td>Total Aset per 31 Des ${tahun}</td><td class="r">${rupiah(nr.totalAset)}</td></tr>
+      <tr><td>Total Kewajiban per 31 Des ${tahun}</td><td class="r">${rupiah(nr.totalKewajiban)}</td></tr>
+      <tr class="total-row"><td>Modal per 31 Des ${tahun}</td><td class="r">${rupiah(nr.modalPemilik)}</td></tr>
+    </table>
+    <p class="doc-p muted" style="font-size:11px;">Rekap internal sebagai lampiran kerja pengisian SPT Tahunan (1771 Lampiran IV untuk badan). Bukan pengganti bukti setor (NTPN) dan bukan dokumen resmi DJP.</p>
+  `;
+}
+document.getElementById("spt_printBtn").addEventListener("click", () => {
+  document.getElementById("printArea").innerHTML = buildRekapPajakTahunanPrintHtml(sptTahunTerpilih());
+  cetakPrintArea();
+});
+document.getElementById("spt_exportCsv").addEventListener("click", () => {
+  const tahun = sptTahunTerpilih();
+  const rk = computeRekapPphTahun(tahun);
+  const lines = [["Masa", "Omzet Diterima", "PPh 0,5% Terutang", "Disetor"].join(",")];
+  rk.bulanList.forEach(b => lines.push([b.masa, b.omzet, b.terutang, b.disetor].map(csvEscape).join(",")));
+  lines.push("");
+  lines.push(["Total", rk.totalOmzet, rk.totalTerutang, rk.totalDisetor].map(csvEscape).join(","));
+  downloadFile(`rekap_pph_final_${tahun}.csv`, lines.join("\n"), "text/csv");
+});
+
 function buildLaporanKeuanganPrintHtml() {
   const mulai = document.getElementById("lr_mulai").value;
   const selesai = document.getElementById("lr_selesai").value;
@@ -9906,6 +10115,7 @@ function showSubtab(pagePrefix, name) {
     if (name === "neraca") renderNeraca();
     if (name === "proyeksi") renderProyeksiArusKas();
     if (name === "tutupbuku") renderTutupBuku();
+    if (name === "pajak") renderPajakSpt();
   }
   if (pagePrefix === "kpi") renderKpiActiveSubtab();
   if (pagePrefix === "pm" && name === "performa") renderVendorPerforma();
@@ -16639,6 +16849,7 @@ function renderAll() {
     if (lkName === "neraca") renderNeraca();
     else if (lkName === "proyeksi") renderProyeksiArusKas();
     else if (lkName === "tutupbuku") renderTutupBuku();
+    else if (lkName === "pajak") renderPajakSpt();
     else renderLabaRugi(); }
   renderKpiActiveSubtab();
   document.getElementById("stok_listView").style.display = currentStokId ? "none" : "block";
@@ -16677,6 +16888,8 @@ function renderAll() {
   document.getElementById("settingsOwnerNama").value = state.ownerNama || "";
   document.getElementById("settingsOwnerJabatan").value = state.ownerJabatan || "";
   document.getElementById("settingsRekening").value = state.rekening || "";
+  document.getElementById("settingsNpwp").value = state.npwp || "";
+  document.getElementById("settingsNpwpOwner").value = state.npwpOwner || "";
   const approvalInput = document.getElementById("settingsApprovalThreshold");
   if (document.activeElement !== approvalInput) approvalInput.value = formatNumberInput(state.approvalThreshold || 0);
   const mrMarkupInput = document.getElementById("settingsMataResolusiMarkup");
@@ -18302,6 +18515,8 @@ document.getElementById("settingsTelepon").addEventListener("input", e => { stat
 document.getElementById("settingsOwnerNama").addEventListener("input", e => { state.ownerNama = e.target.value; saveState(); mirrorCompanyProfileUpsert(); });
 document.getElementById("settingsOwnerJabatan").addEventListener("input", e => { state.ownerJabatan = e.target.value; saveState(); mirrorCompanyProfileUpsert(); });
 document.getElementById("settingsRekening").addEventListener("input", e => { state.rekening = e.target.value; saveState(); mirrorCompanyProfileUpsert(); });
+document.getElementById("settingsNpwp").addEventListener("input", e => { state.npwp = e.target.value; saveState(); mirrorCompanyProfileUpsert(); });
+document.getElementById("settingsNpwpOwner").addEventListener("input", e => { state.npwpOwner = e.target.value; saveState(); mirrorCompanyProfileUpsert(); });
 attachNumberFormatting(document.getElementById("settingsApprovalThreshold"));
 document.getElementById("settingsApprovalThreshold").addEventListener("input", e => { state.approvalThreshold = parseNumberInput(e.target.value); saveState(); mirrorCompanyProfileUpsert(); });
 function simpanGajiOwnerSetting() {

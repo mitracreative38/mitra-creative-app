@@ -522,6 +522,7 @@
         <button class="subtab-item" data-subtab="neraca" data-subtab-page="lk">Neraca (Ringkasan)</button>
         <button class="subtab-item" data-subtab="proyeksi" data-subtab-page="lk">Proyeksi Arus Kas</button>
         <button class="subtab-item" data-subtab="tutupbuku" data-subtab-page="lk">Tutup Buku</button>
+        <button class="subtab-item" data-subtab="pajak" data-subtab-page="lk">Pajak &amp; SPT Tahunan</button>
       </div>
 
       <div class="subtab-panel active" id="lk_labarugiPanel">
@@ -663,6 +664,41 @@
             </table>
           </div>
           <p class="muted" id="tb_alokasiInfo" style="font-size:12.5px; margin-top:8px;"></p>
+        </div>
+      </div>
+
+      <div class="subtab-panel" id="lk_pajakPanel">
+        <div class="panel">
+          <div class="toolbar" style="flex-wrap:wrap; gap:10px; align-items:flex-end;">
+            <div class="field" style="max-width:140px;"><label>Tahun Pajak</label><input type="number" id="spt_tahun" min="2020" max="2100"></div>
+            <div style="flex:1;"></div>
+            <button class="btn-ghost" id="spt_exportCsv">⬇️ Export CSV</button>
+            <button class="btn-primary" id="spt_printBtn">🖨️ Cetak Rekap Pajak Tahunan</button>
+          </div>
+          <p class="muted" style="font-size:12px;">Rekap otomatis dari uang yang <strong>benar-benar diterima</strong> di Kas Perusahaan (semua kategori Pendapatan). PPh Final UMKM <strong>0,5%</strong> (PP 55/2022) dihitung dari omzet bruto tiap bulan — disetor paling lambat tanggal 15 bulan berikutnya (kode billing 411128-420). Tombol 💸 mencatat setoran sebagai Kas Keluar kategori "Pajak PPh Final" yang tertaut ke masa pajaknya, jadi kelihatan bulan mana yang belum disetor.</p>
+        </div>
+
+        <div class="panel">
+          <h3>PPh Final 0,5% per Masa (Bulan)</h3>
+          <div class="table-wrap">
+            <table class="tbl" id="spt_bulanTable">
+              <thead><tr><th>Masa</th><th class="num">Omzet Diterima</th><th class="num">PPh 0,5% Terutang</th><th class="num">Sudah Disetor</th><th>Status</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="muted" id="spt_pkpWarning" style="display:none; font-size:12px; margin-top:8px;"></p>
+        </div>
+
+        <div class="panel">
+          <h3>Ringkasan untuk SPT Tahunan BADAN — CV (Formulir 1771)</h3>
+          <div class="summary-rows" id="spt_badanRows"></div>
+          <div class="muted" id="spt_badanPanduan" style="font-size:12.5px; margin-top:10px; line-height:1.65;"></div>
+        </div>
+
+        <div class="panel">
+          <h3>Ringkasan untuk SPT Tahunan PRIBADI Owner (Formulir 1770)</h3>
+          <div class="summary-rows" id="spt_pribadiRows"></div>
+          <div class="muted" id="spt_pribadiPanduan" style="font-size:12.5px; margin-top:10px; line-height:1.65;"></div>
         </div>
       </div>
     </section>
@@ -3076,6 +3112,10 @@
         <input type="text" id="settingsOwnerJabatan" class="text-input" style="width:100%">
         <label class="field-label">Rekening Pembayaran (dicetak di Invoice)</label>
         <input type="text" id="settingsRekening" class="text-input" style="width:100%" placeholder="kosong = bawaan: BCA 854-6013940 a.n. CV. MITRA CREATIVE">
+        <label class="field-label">NPWP Perusahaan (dipakai di Rekap Pajak &amp; SPT Badan)</label>
+        <input type="text" id="settingsNpwp" class="text-input" style="width:100%" placeholder="mis. 12.345.678.9-012.000">
+        <label class="field-label">NPWP Pribadi Owner (untuk SPT 1770)</label>
+        <input type="text" id="settingsNpwpOwner" class="text-input" style="width:100%" placeholder="opsional">
       </div>
 
       <div class="panel narrow" id="settingsApprovalPanel">
