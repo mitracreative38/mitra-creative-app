@@ -5615,6 +5615,7 @@ function renderInvoiceProyek(p) {
         <div class="row-actions">
           <button class="icon-btn" data-print-invoice="${inv.id}" title="Cetak Invoice">🖨️</button>
           <button class="icon-btn" data-print-kwitansi="${inv.id}" title="Cetak Kwitansi (setelah Dibayar)">🧾</button>
+          <button class="icon-btn" data-foto-invoice="${inv.id}" title="Foto bukti pekerjaan — ikut tercetak sebagai lampiran invoice">📷${(inv.foto && inv.foto.length) ? `<span style="font-size:10px;">${inv.foto.length}</span>` : ""}</button>
           <button class="icon-btn" data-delete-invoice="${inv.id}" title="Hapus">🗑️</button>
         </div>
       </td>
@@ -5706,7 +5707,15 @@ document.querySelector("#pd_invoiceTable tbody").addEventListener("click", e => 
   const printBtn = e.target.closest("[data-print-invoice]");
   const kwBtn = e.target.closest("[data-print-kwitansi]");
   const delBtn = e.target.closest("[data-delete-invoice]");
-  if (printBtn) {
+  const fotoBtn = e.target.closest("[data-foto-invoice]");
+  if (fotoBtn) {
+    const inv = (p.invoices || []).find(i => i.id === fotoBtn.dataset.fotoInvoice);
+    if (!inv) return;
+    invFotoCurrentId = inv.id;
+    document.getElementById("invFotoModalTitle").textContent = `Foto Bukti Pekerjaan — Invoice ${inv.nomor}`;
+    renderInvFotoGrid();
+    document.getElementById("invFotoModal").classList.add("open");
+  } else if (printBtn) {
     const inv = (p.invoices || []).find(i => i.id === printBtn.dataset.printInvoice);
     if (inv) printInvoice(p, inv);
   } else if (kwBtn) {
@@ -5764,6 +5773,10 @@ function buildInvoicePrintHtml(p, inv) {
     // di baris terakhir supaya penjumlahannya persis), sehingga total baris
     // = Total Tagihan dan tidak ada baris PPh yang terlihat klien. Data
     // internal (inv.pph, addendumItems harga dasar, Kas) tidak berubah.
+    // Invoice Pekerjaan (17/12) memakai format cetak yang sama dengan
+    // addendum (tabel item + PPh tersamar + foto lampiran), hanya teks
+    // perihal/keterangannya yang berbeda.
+    const isInvPekerjaan = inv.jenis === "pekerjaan";
     const subtotalAdd = inv.addendumItems.reduce((s, it) => s + (it.volume || 1) * (it.hargaSatuan || 0), 0);
     const faktorPph = subtotalAdd > 0 ? (inv.jumlah || 0) / subtotalAdd : 1;
     let sisaTampil = inv.jumlah || 0;
@@ -5786,10 +5799,12 @@ function buildInvoicePrintHtml(p, inv) {
         <tr><td>Nomor</td><td>:</td><td><strong>${escapeHtml(inv.nomor)}</strong></td></tr>
         <tr><td>Tanggal</td><td>:</td><td>${formatTanggal(inv.tanggal)}</td></tr>
         <tr><td>Kepada</td><td>:</td><td>${escapeHtml(p.klien || "-")}</td></tr>
-        <tr><td>Proyek</td><td>:</td><td>${escapeHtml(p.nama || "-")}${p.lokasi ? ", " + escapeHtml(p.lokasi) : ""}</td></tr>
-        <tr><td>Perihal</td><td>:</td><td><strong>Tagihan Pekerjaan Tambahan (Addendum)</strong> — pekerjaan telah dilaksanakan</td></tr>
+        <tr><td>${isInvPekerjaan ? "Pekerjaan" : "Proyek"}</td><td>:</td><td>${escapeHtml(p.nama || "-")}${p.lokasi ? ", " + escapeHtml(p.lokasi) : ""}</td></tr>
+        <tr><td>Perihal</td><td>:</td><td>${isInvPekerjaan
+          ? "<strong>Tagihan Pekerjaan</strong> — pekerjaan telah dilaksanakan &amp; diselesaikan"
+          : "<strong>Tagihan Pekerjaan Tambahan (Addendum)</strong> — pekerjaan telah dilaksanakan"}</td></tr>
       </table>
-      <p class="doc-p" style="margin-bottom:4px;"><strong>Rincian Pekerjaan Tambahan yang Ditagihkan</strong></p>
+      <p class="doc-p" style="margin-bottom:4px;"><strong>Rincian Pekerjaan ${isInvPekerjaan ? "" : "Tambahan "}yang Ditagihkan</strong></p>
       <table class="doc-items">
         <thead><tr><th class="r">No</th><th>Uraian Pekerjaan</th><th>Spesifikasi</th><th class="r">Volume</th><th>Satuan</th><th class="r">Jumlah</th></tr></thead>
         <tbody>${itemRows}</tbody>
@@ -5798,7 +5813,9 @@ function buildInvoicePrintHtml(p, inv) {
         <tr class="total-row"><td>Total Tagihan Ini</td><td class="r">${rupiah(inv.jumlah)}</td></tr>
       </table>
       <p class="doc-p">Terbilang: <em>${terbilangRupiah(inv.jumlah)}</em></p>
-      <p class="doc-p muted" style="font-size:11.5px;">Tagihan pekerjaan tambahan (addendum) ini terpisah dari nilai kontrak utama. Harga sudah termasuk pajak yang berlaku.</p>
+      <p class="doc-p muted" style="font-size:11.5px;">${isInvPekerjaan
+        ? "Pekerjaan telah dilaksanakan dan diselesaikan dengan baik. Harga sudah termasuk pajak yang berlaku."
+        : "Tagihan pekerjaan tambahan (addendum) ini terpisah dari nilai kontrak utama. Harga sudah termasuk pajak yang berlaku."}</p>
       <p class="doc-p">Pembayaran mohon ditransfer ke rekening: <strong>${escapeHtml(state.rekening || COMPANY_REKENING)}</strong></p>
       <div style="display:flex; justify-content:flex-end; margin-top:30px; font-size:12.5px;">
         <div style="text-align:right;">
@@ -5807,6 +5824,7 @@ function buildInvoicePrintHtml(p, inv) {
           <strong>${escapeHtml(state.ownerNama)}</strong><br>${escapeHtml(state.ownerJabatan)}
         </div>
       </div>
+      ${fotoInvoiceLampiranHtml(inv)}
     `;
   }
   const doc = dokSumberProyek(p);
@@ -5913,7 +5931,27 @@ function buildInvoicePrintHtml(p, inv) {
         <strong>${escapeHtml(state.ownerNama)}</strong><br>${escapeHtml(state.ownerJabatan)}
       </div>
     </div>
+    ${fotoInvoiceLampiranHtml(inv)}
   `;
+}
+// Lampiran foto bukti pekerjaan (permintaan Owner 17/12): foto yang
+// ditempelkan ke invoice (jenis apa pun) dicetak sebagai halaman
+// "Lampiran Dokumentasi Pekerjaan" berkop di belakang invoice.
+function fotoInvoiceLampiranHtml(inv) {
+  const fotos = Array.isArray(inv.foto) ? inv.foto.filter(f => f && f.dataUrl) : [];
+  if (!fotos.length) return "";
+  return `
+    <div style="page-break-before:always;">
+      ${invoiceLetterhead("LAMPIRAN DOKUMENTASI PEKERJAAN")}
+      <p class="doc-p">Bukti foto pelaksanaan pekerjaan — lampiran Invoice <strong>${escapeHtml(inv.nomor)}</strong>:</p>
+      <div style="display:flex; flex-wrap:wrap; gap:12px;">
+        ${fotos.map((f, i) => `
+          <figure style="width:47%; margin:0 0 6px;">
+            <img src="${f.dataUrl}" style="width:100%; border:1px solid #bbb; border-radius:4px;">
+            <figcaption style="font-size:11px; color:#444; text-align:center; margin-top:2px;">Foto ${i + 1}${f.caption ? ` — ${escapeHtml(f.caption)}` : ""}</figcaption>
+          </figure>`).join("")}
+      </div>
+    </div>`;
 }
 function buildKwitansiPrintHtml(p, inv) {
   return `
@@ -5941,6 +5979,212 @@ function printInvoice(p, inv) {
   document.getElementById("printArea").innerHTML = buildInvoicePrintHtml(p, inv);
   cetakPrintArea();
 }
+// ===== Invoice Pekerjaan (permintaan Owner 17/12) =====
+// Pekerjaan maintenance/servis/pekerjaan langsung yang DIKERJAKAN DULU baru
+// ditagih setelah selesai: tagihan berrincian uraian pekerjaan (format sama
+// dengan invoice addendum — PPh Final ditambahkan lalu disamarkan ke jumlah
+// tiap uraian saat dicetak) + LAMPIRAN FOTO BUKTI pekerjaan. Foto juga bisa
+// ditempelkan ke invoice jenis apa pun (termin/manual/addendum) lewat tombol
+// 📷 — semuanya ikut tercetak sebagai halaman lampiran berkop.
+let INVP_FOTO = [];
+let invFotoCurrentId = null;
+const INV_FOTO_MAKS = 6;
+function kompresFotoInvoice(file) {
+  return bacaFileSebagaiDataUrl(file)
+    .then(muatImageDariDataUrl)
+    .then(img => {
+      // Dikecilkan + dikompres supaya hemat penyimpanan HP & sinkron cloud
+      // (6 foto ± 1 MB total), tapi tetap tajam saat dicetak setengah halaman.
+      const maxW = 1000;
+      const scale = Math.min(1, maxW / img.width);
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      return c.toDataURL("image/jpeg", 0.72);
+    });
+}
+async function tambahFotoInvoiceDariInput(input, daftar, selesai) {
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  let adaBaru = false;
+  for (const f of files) {
+    if (daftar.length >= INV_FOTO_MAKS) { alert(`Maksimal ${INV_FOTO_MAKS} foto per invoice — foto selebihnya dilewati.`); break; }
+    if (f.size > 15 * 1024 * 1024) { alert(`"${f.name}" dilewati: ukuran file foto maksimal 15 MB.`); continue; }
+    try {
+      const dataUrl = await kompresFotoInvoice(f);
+      daftar.push({ dataUrl, caption: "" });
+      adaBaru = true;
+    } catch (err) {
+      alert(`"${f.name}" dilewati: ${err.message}`);
+    }
+  }
+  selesai(adaBaru);
+}
+function fotoInvoiceThumbHtml(f, i, delAttr, capAttr) {
+  return `<figure style="width:132px; margin:0;">
+    <img src="${f.dataUrl}" style="width:100%; height:92px; object-fit:cover; border:1px solid var(--border, #ccc); border-radius:6px;">
+    <input type="text" ${capAttr}="${i}" value="${escapeHtml(f.caption || "")}" placeholder="keterangan foto" style="width:100%; font-size:11px; padding:3px 5px; margin-top:3px;">
+    <button type="button" class="icon-btn" ${delAttr}="${i}" title="Hapus foto" style="width:100%; margin-top:2px;">🗑️ Hapus</button>
+  </figure>`;
+}
+// --- Modal buat Invoice Pekerjaan baru ---
+function invpTambahBaris() {
+  const tbody = document.querySelector("#invp_itemsTable tbody");
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td><input type="text" class="invp-uraian" placeholder="mis. Servis & isi ulang freon AC 1 PK"></td>
+    <td><input type="text" class="invp-spes" placeholder="opsional"></td>
+    <td><input type="number" class="invp-vol" step="any" min="0" value="1"></td>
+    <td><input type="text" class="invp-satuan" list="satuanList2" value="ls"></td>
+    <td><input type="text" inputmode="numeric" class="invp-harga" placeholder="0"></td>
+    <td><button type="button" class="icon-btn invp-hapusBaris" title="Hapus baris">🗑️</button></td>`;
+  tbody.appendChild(tr);
+  attachNumberFormatting(tr.querySelector(".invp-harga"));
+}
+function invpItems() {
+  return Array.from(document.querySelectorAll("#invp_itemsTable tbody tr")).map(tr => ({
+    uraian: tr.querySelector(".invp-uraian").value.trim(),
+    spesifikasi: tr.querySelector(".invp-spes").value.trim(),
+    volume: parseFloat(tr.querySelector(".invp-vol").value) || 0,
+    satuan: tr.querySelector(".invp-satuan").value.trim() || "ls",
+    hargaSatuan: parseNumberInput(tr.querySelector(".invp-harga").value)
+  })).filter(it => it.uraian || it.hargaSatuan > 0);
+}
+function invpHitungTotal() {
+  const rows = invpItems();
+  const subtotal = rows.reduce((s, it) => s + (it.volume || 1) * (it.hargaSatuan || 0), 0);
+  const rate = Math.max(0, parseFloat(document.getElementById("invp_pph").value) || 0);
+  const pphValue = Math.round(subtotal * rate / 100);
+  document.getElementById("invp_totalInfo").innerHTML = subtotal > 0
+    ? `Subtotal <strong>${rupiah(subtotal)}</strong>${pphValue ? ` + PPh Final ${rate}% <strong>${rupiah(pphValue)}</strong>` : ""} = Total Tagihan <strong>${rupiah(subtotal + pphValue)}</strong>${pphValue ? ' <span class="muted">(PPh tersamar di cetakan — klien hanya melihat total)</span>' : ""}`
+    : "Isi rincian pekerjaan — total dihitung otomatis.";
+}
+function renderInvpFoto() {
+  document.getElementById("invp_fotoPreview").innerHTML = INVP_FOTO.length
+    ? INVP_FOTO.map((f, i) => fotoInvoiceThumbHtml(f, i, "data-invp-del", "data-invp-cap")).join("")
+    : '<span class="muted" style="font-size:12px;">Belum ada foto — opsional, bisa juga ditambahkan nanti lewat tombol 📷.</span>';
+}
+document.getElementById("pd_invPekerjaanBtn").addEventListener("click", () => {
+  const p = state.proyek.find(x => x.id === currentProyekId);
+  if (!p || proyekArsipGuard(p)) return;
+  INVP_FOTO = [];
+  document.getElementById("invp_tanggal").value = hariIniIso();
+  document.getElementById("invp_pph").value = pphRateUntukProyek(p);
+  document.getElementById("invp_keterangan").value = `Tagihan pekerjaan — ${p.nama}`;
+  document.querySelector("#invp_itemsTable tbody").innerHTML = "";
+  invpTambahBaris();
+  invpTambahBaris();
+  renderInvpFoto();
+  invpHitungTotal();
+  document.getElementById("invPekerjaanModal").classList.add("open");
+});
+document.getElementById("invp_addRowBtn").addEventListener("click", () => { invpTambahBaris(); invpHitungTotal(); });
+document.querySelector("#invp_itemsTable tbody").addEventListener("click", e => {
+  const btn = e.target.closest(".invp-hapusBaris");
+  if (btn) { btn.closest("tr").remove(); invpHitungTotal(); }
+});
+document.querySelector("#invp_itemsTable tbody").addEventListener("input", invpHitungTotal);
+document.getElementById("invp_pph").addEventListener("input", invpHitungTotal);
+document.getElementById("invp_fotoInput").addEventListener("change", e => {
+  tambahFotoInvoiceDariInput(e.target, INVP_FOTO, renderInvpFoto);
+});
+document.getElementById("invp_fotoPreview").addEventListener("click", e => {
+  const del = e.target.closest("[data-invp-del]");
+  if (del) { INVP_FOTO.splice(Number(del.dataset.invpDel), 1); renderInvpFoto(); }
+});
+document.getElementById("invp_fotoPreview").addEventListener("input", e => {
+  const cap = e.target.closest("[data-invp-cap]");
+  if (cap && INVP_FOTO[Number(cap.dataset.invpCap)]) INVP_FOTO[Number(cap.dataset.invpCap)].caption = cap.value;
+});
+document.getElementById("invPekerjaanForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const p = state.proyek.find(x => x.id === currentProyekId);
+  if (!p || proyekArsipGuard(p)) return;
+  const rows = invpItems();
+  if (!rows.length) { alert("Isi minimal satu baris rincian pekerjaan (uraian + harga satuan)."); return; }
+  const kurang = rows.find(it => !it.uraian || !(it.hargaSatuan > 0));
+  if (kurang) { alert(`Baris "${kurang.uraian || "(tanpa uraian)"}" belum lengkap — isi uraian pekerjaan dan harga satuannya (baris kosong boleh dihapus lewat 🗑️).`); return; }
+  const tanggal = document.getElementById("invp_tanggal").value || hariIniIso();
+  const rate = Math.max(0, parseFloat(document.getElementById("invp_pph").value) || 0);
+  const subtotal = rows.reduce((s, it) => s + (it.volume || 1) * (it.hargaSatuan || 0), 0);
+  const pphValue = Math.round(subtotal * rate / 100);
+  const keterangan = document.getElementById("invp_keterangan").value.trim() || `Tagihan pekerjaan — ${p.nama}`;
+  if (!p.invoices) p.invoices = [];
+  const inv = {
+    id: uid(),
+    nomor: nextInvoiceNomor(),
+    tanggal,
+    keterangan,
+    jumlah: subtotal + pphValue,
+    status: "draft",
+    tanggalBayar: "",
+    jenis: "pekerjaan",
+    pph: rate,
+    // Memakai field addendumItems supaya SELURUH mesin yang sudah ada ikut
+    // bekerja tanpa duplikasi: format cetak item + PPh tersamar, dikecualikan
+    // dari hitungan "Sudah Ditagih" nilai kontrak, dan aman dari heal PPh
+    // (inv.pph selalu terisi angka di sini).
+    addendumItems: rows.map(it => ({ uraian: it.uraian, spesifikasi: it.spesifikasi, volume: it.volume || 1, satuan: it.satuan, hargaSatuan: it.hargaSatuan, acuanNomor: "" })),
+    foto: INVP_FOTO.slice()
+  };
+  p.invoices.push(inv);
+  saveState();
+  mirrorProyekUpsert(p);
+  closeModals();
+  renderInvoiceProyek(p);
+  printInvoice(p, inv);
+});
+// --- Modal foto bukti untuk invoice yang sudah ada (jenis apa pun) ---
+function invFotoCari() {
+  const p = state.proyek.find(x => x.id === currentProyekId);
+  const inv = p && (p.invoices || []).find(i => i.id === invFotoCurrentId);
+  return { p, inv };
+}
+function renderInvFotoGrid() {
+  const { inv } = invFotoCari();
+  const fotos = (inv && inv.foto) || [];
+  document.getElementById("invf_fotoGrid").innerHTML = fotos.length
+    ? fotos.map((f, i) => fotoInvoiceThumbHtml(f, i, "data-invf-del", "data-invf-cap")).join("")
+    : '<span class="muted" style="font-size:12px;">Belum ada foto untuk invoice ini.</span>';
+}
+document.getElementById("invf_fotoInput").addEventListener("change", e => {
+  const { p, inv } = invFotoCari();
+  if (!p || !inv) { e.target.value = ""; return; }
+  if (proyekArsipGuard(p)) { e.target.value = ""; return; }
+  if (!inv.foto) inv.foto = [];
+  tambahFotoInvoiceDariInput(e.target, inv.foto, adaBaru => {
+    if (adaBaru) { saveState(); mirrorProyekUpsert(p); }
+    renderInvFotoGrid();
+    renderInvoiceProyek(p);
+  });
+});
+document.getElementById("invf_fotoGrid").addEventListener("click", e => {
+  const del = e.target.closest("[data-invf-del]");
+  if (!del) return;
+  const { p, inv } = invFotoCari();
+  if (!p || !inv || proyekArsipGuard(p)) return;
+  if (!confirm("Hapus foto ini dari lampiran invoice?")) return;
+  (inv.foto || []).splice(Number(del.dataset.invfDel), 1);
+  saveState();
+  mirrorProyekUpsert(p);
+  renderInvFotoGrid();
+  renderInvoiceProyek(p);
+});
+// Keterangan foto disimpan saat selesai diketik (event change = saat pindah
+// field), bukan per ketukan, supaya tidak membanjiri sinkron cloud.
+document.getElementById("invf_fotoGrid").addEventListener("change", e => {
+  const cap = e.target.closest("[data-invf-cap]");
+  if (!cap) return;
+  const { p, inv } = invFotoCari();
+  const f = inv && (inv.foto || [])[Number(cap.dataset.invfCap)];
+  if (!p || !f) return;
+  f.caption = cap.value;
+  saveState();
+  mirrorProyekUpsert(p);
+});
 
 // ----- Biaya Operasional & Lain-lain per proyek -----
 // Bensin/transport, sewa alat, dan biaya kecil lain dicatat langsung dari
