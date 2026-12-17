@@ -1642,6 +1642,10 @@
 
         <div class="panel">
           <div class="muted" style="margin-bottom:10px;">Invoice &amp; Kwitansi — dokumen penagihan resmi bernomor otomatis; kwitansi bisa dicetak setelah invoice berstatus "Dibayar"</div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
+            <button type="button" class="btn-primary" id="pd_invPekerjaanBtn">🧾 Invoice Pekerjaan (rincian + foto bukti)</button>
+            <span class="muted" style="font-size:12px; flex:1; min-width:220px;">Untuk pekerjaan yang dikerjakan dulu baru ditagih setelah selesai (maintenance/servis/pekerjaan langsung): tagihan berrincian uraian pekerjaan + lampiran foto bukti, pajak otomatis &amp; tersamar di cetakan. Foto bukti juga bisa ditambahkan ke invoice yang sudah ada lewat tombol 📷 di tabel bawah.</span>
+          </div>
           <div class="form-grid" style="margin-bottom:12px;">
             <div class="field"><label>Tanggal</label><input type="date" id="inv_tanggal"></div>
             <div class="field full"><label>Keterangan</label><input type="text" id="inv_keterangan" placeholder="mis. Termin 1 (50%) pekerjaan pembuatan neon box"></div>
@@ -4220,6 +4224,60 @@
         <button type="submit" class="btn-primary">Simpan</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- Modal: Invoice Pekerjaan (maintenance/servis — dikerjakan dulu, ditagih setelah selesai) -->
+<div class="modal-backdrop" id="invPekerjaanModal">
+  <div class="modal" style="max-width:880px;">
+    <div class="modal-head">
+      <h3>Buat Invoice Pekerjaan</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="invPekerjaanForm">
+      <p class="muted" style="font-size:12px; margin:0 0 10px;">Tagihan untuk pekerjaan yang <strong>sudah dikerjakan/selesai</strong> (maintenance, servis, pekerjaan langsung). PPh Final otomatis ditambahkan ke total lalu <strong>disamarkan</strong> ke jumlah tiap uraian saat dicetak — klien hanya melihat total harga pekerjaan.</p>
+      <div class="form-grid">
+        <div class="field"><label>Tanggal Invoice</label><input type="date" id="invp_tanggal"></div>
+        <div class="field"><label>PPh Final (%) — internal, tersamar di cetakan</label><input type="number" id="invp_pph" step="any" min="0" placeholder="0.5"></div>
+        <div class="field full"><label>Keterangan Tagihan</label><input type="text" id="invp_keterangan" placeholder="mis. Tagihan pekerjaan maintenance AC — periode November"></div>
+      </div>
+      <div style="margin:12px 0 6px; display:flex; align-items:center; gap:10px;">
+        <strong style="font-size:13px;">Rincian Pekerjaan yang Ditagihkan</strong>
+        <button type="button" class="btn-ghost" id="invp_addRowBtn" style="padding:4px 10px;">+ Tambah Baris</button>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl" id="invp_itemsTable">
+          <thead><tr><th>Uraian Pekerjaan</th><th>Spesifikasi (opsional)</th><th style="width:76px;">Volume</th><th style="width:86px;">Satuan</th><th style="width:130px;">Harga Satuan</th><th style="width:34px;"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="invp_totalInfo" class="muted" style="font-size:12.5px; margin:8px 0 12px;"></div>
+      <div class="field full">
+        <label>Foto Bukti Pekerjaan (opsional — ikut tercetak sebagai halaman lampiran invoice, maks 6 foto)</label>
+        <input type="file" id="invp_fotoInput" accept="image/*" multiple>
+        <div id="invp_fotoPreview" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" data-close-modal>Batal</button>
+        <button type="submit" class="btn-primary">Simpan &amp; Cetak Invoice</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: foto bukti pekerjaan untuk invoice yang sudah ada -->
+<div class="modal-backdrop" id="invFotoModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="invFotoModalTitle">Foto Bukti Pekerjaan</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <p class="muted" style="font-size:12px; margin:0 0 10px;">Foto bukti pelaksanaan pekerjaan untuk invoice ini — ikut tercetak sebagai halaman "Lampiran Dokumentasi Pekerjaan" di belakang invoice (maks 6 foto). Keterangan foto tersimpan otomatis saat selesai diketik.</p>
+    <input type="file" id="invf_fotoInput" accept="image/*" multiple>
+    <div id="invf_fotoGrid" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-primary" data-close-modal>Selesai</button>
+    </div>
   </div>
 </div>
 
