@@ -28,7 +28,10 @@ function loadState() {
   seeded.ahsp.forEach(a => a.id = uid());
   seeded.stok.forEach(s => s.id = uid());
   seeded.karyawan.forEach(k => k.id = uid());
-  return seeded;
+  // Bug laten (ditemukan 17/12): state hasil seed segar tidak pernah lewat
+  // withDefaults(), jadi field yang tidak ada di SEED_DATA (utangUsaha,
+  // pinjamanBank, dst.) undefined sampai reload berikutnya.
+  return withDefaults(seeded);
 }
 function withDefaults(s) {
   if (!s.ahsp) {
@@ -74,6 +77,7 @@ function withDefaults(s) {
   if (!s.stokOpname) s.stokOpname = [];
   if (!s.asetSewa) s.asetSewa = [];
   if (!s.utangUsaha) s.utangUsaha = [];
+  if (!s.pinjamanBank) s.pinjamanBank = [];
   if (!s.kasOpname) s.kasOpname = [];
   if (!s.asetTetap) s.asetTetap = [];
   if (!s.laporanKerja) s.laporanKerja = [];
@@ -336,6 +340,7 @@ async function hydrateSensitiveFields(data) {
           sumberInvoiceId: t.sumber_invoice_id || "",
           sumberAsetTetapId: t.sumber_aset_tetap_id || "",
           sumberPribadiId: t.sumber_pribadi_id || "",
+          sumberPinjamanId: t.sumber_pinjaman_id || "",
           tipe: t.tipe, status: t.status, tanggal: t.tanggal, jumlah: t.jumlah,
           keterangan: t.keterangan || "", kategori: t.kategori || "", extra: t.extra || "", catatan: t.catatan || "",
           lampiranPath: t.lampiran_path || ""
@@ -1739,13 +1744,17 @@ function companyProfileToRow() {
     periode_terkunci: state.periodeTerkunci || "",
     gaji_owner: state.gajiOwner || {},
     alokasi_laba: state.alokasiLaba || {},
+    // Kolom pinjaman_bank (fix59) ikut dikirim; bila SQL-nya belum
+    // dijalankan, upsertKolomAdaptif melepas kolom ini tanpa menggagalkan
+    // sinkron profil (pinjaman sementara hanya tersimpan lokal).
+    pinjaman_bank: state.pinjamanBank || [],
     updated_at: new Date().toISOString()
   };
 }
 async function mirrorCompanyProfileUpsert() {
   if (!sb || !targetCompanyId) return;
   try {
-    const { error } = await sb.from("company_profile").upsert(companyProfileToRow());
+    const { error } = await upsertKolomAdaptif("company_profile", companyProfileToRow());
     if (error) throw error;
   } catch (err) {
     setSyncStatus("Gagal menyimpan profil perusahaan ke tabel relasional: " + err.message);
@@ -1757,7 +1766,9 @@ async function migrateCompanyProfileIfNeeded() {
     const { data, error } = await sb.from("company_profile").select("company_id").eq("company_id", targetCompanyId).maybeSingle();
     if (error) throw error;
     if (data) return;
-    const { error: insertErr } = await sb.from("company_profile").insert(companyProfileToRow());
+    // upsert (bukan insert) supaya kolom baru yang SQL-nya belum dijalankan
+    // (mis. pinjaman_bank fix59) dilepas adaptif tanpa menggagalkan migrasi.
+    const { error: insertErr } = await upsertKolomAdaptif("company_profile", companyProfileToRow());
     if (insertErr) throw insertErr;
   } catch (err) {
     setSyncStatus("Gagal migrasi profil perusahaan ke tabel relasional: " + err.message);
@@ -1776,7 +1787,7 @@ async function migrateCompanyProfileIfNeeded() {
 // peran lain sama sekali), jadi tidak perlu kolom created_by.
 // state.kasUsaha / state.kasPribadi tetap sumber utama.
 function kasUsahaTxnToRow(t) {
-  return {
+  const row = {
     id: t.id,
     company_id: targetCompanyId,
     proyek_id: t.proyekId || null,
@@ -1799,6 +1810,11 @@ function kasUsahaTxnToRow(t) {
     lampiran_path: t.lampiranPath || null,
     created_by: (currentSyncUser && currentSyncUser.id) || targetCompanyId
   };
+  // Kolom sumber_pinjaman_id (fix59) dikirim kondisional: bila SQL-nya belum
+  // dijalankan, upsertKolomAdaptif melepas kolom ini tanpa menggagalkan
+  // sinkron transaksi kas.
+  if (t.sumberPinjamanId) row.sumber_pinjaman_id = t.sumberPinjamanId;
+  return row;
 }
 async function mirrorKasUsahaUpsert(t, existing) {
   if (!sb || !targetCompanyId) return;
@@ -2186,6 +2202,7 @@ async function buildStateFromRelational(companyId) {
     periodeTerkunci: (profileRow && profileRow.periode_terkunci) || "",
     gajiOwner: (profileRow && profileRow.gaji_owner) || {},
     alokasiLaba: (profileRow && profileRow.alokasi_laba) || {},
+    pinjamanBank: (profileRow && profileRow.pinjaman_bank) || [],
     klien: klienRows.map(rowToKlien),
     ahsp: ahspRows.map(rowToAhsp),
     proyekRab: rabRows.map(rowToRab),
@@ -2760,7 +2777,8 @@ function computeTutupBuku(bulan) {
   const sewa = state.kasUsaha.transactions
     .filter(t => t.sumberSewaId && (t.status || "lunas") === "lunas" && (t.tanggal || "") >= mulai && (t.tanggal || "") <= selesai)
     .reduce((s, t) => s + (t.jumlah || 0), 0);
-  return { mulai, selesai, lr, masuk, keluar, saldoAkhir, piutang, utang, gaji, sewa, jmlTxn: txns.length };
+  const utangBank = totalUtangBank(null);
+  return { mulai, selesai, lr, masuk, keluar, saldoAkhir, piutang, utang, utangBank, gaji, sewa, jmlTxn: txns.length };
 }
 function tbBulanTerpilih() {
   const inp = document.getElementById("tb_bulan");
@@ -2782,6 +2800,7 @@ function renderTutupBuku() {
     ${currentTeamRole === "owner" ? `<div class="summary-row"><span>Saldo Kas Akhir Bulan</span><strong>${rupiah(t.saldoAkhir)}</strong></div>` : ""}
     <div class="summary-row"><span>Piutang Belum Diterima (saat ini)</span><strong>${rupiah(t.piutang)}</strong></div>
     <div class="summary-row"><span>Utang Usaha Belum Lunas (saat ini)</span><strong>${rupiah(t.utang)}</strong></div>
+    <div class="summary-row"><span>Sisa Pokok Pinjaman Bank (saat ini)</span><strong>${rupiah(t.utangBank)}</strong></div>
     ${currentTeamRole === "owner" ? `<div class="summary-row"><span>Total Gaji Dibayarkan</span><strong>${rupiah(t.gaji)}</strong></div>` : ""}
     <div class="summary-row"><span>Pendapatan Sewa Aset</span><strong>${rupiah(t.sewa)}</strong></div>
   `;
@@ -3242,6 +3261,183 @@ document.getElementById("ut_table").addEventListener("click", e => {
     renderAll();
   }
 });
+// ----- Pinjaman Bank / Leasing (permintaan Owner 17/12) -----
+// Tanggungan pinjaman bank kini tercatat resmi di laporan keuangan:
+// - Sisa POKOK pinjaman = kewajiban di Neraca (bukan beban).
+// - BUNGA yang dibayar = beban di Laba Rugi.
+// - Pencairan pinjaman = uang masuk Kas tapi BUKAN pendapatan.
+// Pembayaran tidak disimpan ganda: sumber kebenarannya transaksi Kas
+// (sumberPinjamanId + kategori), sama seperti pola Utang Usaha.
+const KATEGORI_PINJAMAN_POKOK = "Angsuran Pokok Pinjaman";
+const KATEGORI_PINJAMAN_BUNGA = "Beban Bunga Pinjaman";
+const KATEGORI_PINJAMAN_CAIR = "Pencairan Pinjaman Bank";
+function pinjamanPokokDibayar(p, sampaiTanggal) {
+  return state.kasUsaha.transactions
+    .filter(t => t.sumberPinjamanId === p.id && t.tipe === "Keluar" && t.kategori === KATEGORI_PINJAMAN_POKOK &&
+      (t.status || "lunas") !== "menunggu_persetujuan" && (!sampaiTanggal || (t.tanggal || "") <= sampaiTanggal))
+    .reduce((s, t) => s + Math.max(0, t.jumlah || 0), 0);
+}
+function pinjamanBungaDibayar(p, mulai, selesai) {
+  return state.kasUsaha.transactions
+    .filter(t => t.sumberPinjamanId === p.id && t.tipe === "Keluar" && t.kategori === KATEGORI_PINJAMAN_BUNGA &&
+      (t.status || "lunas") !== "menunggu_persetujuan" &&
+      (!mulai || (t.tanggal || "") >= mulai) && (!selesai || (t.tanggal || "") <= selesai))
+    .reduce((s, t) => s + Math.max(0, t.jumlah || 0), 0);
+}
+function pinjamanSisa(p, sampaiTanggal) {
+  return Math.max(0, (p.pokok || 0) - pinjamanPokokDibayar(p, sampaiTanggal));
+}
+function totalUtangBank(sampaiTanggal) {
+  return (state.pinjamanBank || [])
+    .filter(p => !sampaiTanggal || (p.tanggal || "") <= sampaiTanggal)
+    .reduce((s, p) => s + pinjamanSisa(p, sampaiTanggal), 0);
+}
+function renderPinjamanBank() {
+  const tbody = document.querySelector("#pb_table tbody");
+  if (!tbody) return;
+  const tahun = hariIniIso().slice(0, 4);
+  document.getElementById("pb_totalSisa").textContent = rupiah(totalUtangBank(null));
+  document.getElementById("pb_bungaTahunIni").textContent = rupiah(
+    (state.pinjamanBank || []).reduce((s, p) => s + pinjamanBungaDibayar(p, `${tahun}-01-01`, `${tahun}-12-31`), 0));
+  const rows = (state.pinjamanBank || []).slice().sort((a, b) => (b.tanggal || "").localeCompare(a.tanggal || ""));
+  tbody.innerHTML = rows.length ? rows.map(p => {
+    const dibayar = pinjamanPokokDibayar(p);
+    const sisa = pinjamanSisa(p);
+    const lunas = sisa <= 0;
+    const angsuran = (p.angsuranPokok || 0) + (p.bungaBulan || 0);
+    return `<tr>
+      <td>${escapeHtml(p.bank)}${p.keterangan ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(p.keterangan)}</div>` : ""}</td>
+      <td>${p.tanggal ? formatTanggal(p.tanggal) : "-"}${p.tenorBulan ? `<div class="muted" style="font-size:11px;">tenor ${p.tenorBulan} bln</div>` : ""}</td>
+      <td class="num">${rupiah(p.pokok || 0)}</td>
+      <td class="num">${angsuran ? `${rupiah(angsuran)}${p.bungaBulan ? `<div class="muted" style="font-size:11px;">pokok ${rupiah(p.angsuranPokok || 0)} + bunga ${rupiah(p.bungaBulan)}</div>` : ""}` : "-"}</td>
+      <td class="num">${rupiah(dibayar)}</td>
+      <td class="num ${lunas ? "" : "bad"}">${rupiah(sisa)}</td>
+      <td>${lunas ? '<span class="badge badge-lunas">Lunas</span>' : '<span class="badge badge-pending">Berjalan</span>'}</td>
+      <td><div class="row-actions">
+        ${lunas ? "" : `<button class="icon-btn" data-bayar-pinjaman="${p.id}" title="Bayar angsuran (otomatis jadi Kas Keluar pokok + bunga)">💵</button>`}
+        <button class="icon-btn" data-edit-pinjaman="${p.id}" title="Edit">✏️</button>
+        <button class="icon-btn" data-delete-pinjaman="${p.id}" title="Hapus">🗑️</button>
+      </div></td>
+    </tr>`;
+  }).join("") : '<tr class="empty-row"><td colspan="8">Belum ada pinjaman bank tercatat — klik "+ Catat Pinjaman"</td></tr>';
+}
+function openPinjamanModal(p) {
+  document.getElementById("pinjamanModalTitle").textContent = p ? "Edit Pinjaman Bank" : "Catat Pinjaman Bank";
+  document.getElementById("pb_id").value = p ? p.id : "";
+  document.getElementById("pb_bank").value = p ? p.bank : "";
+  document.getElementById("pb_keterangan").value = p ? (p.keterangan || "") : "";
+  document.getElementById("pb_tanggal").value = p ? (p.tanggal || "") : hariIniIso();
+  document.getElementById("pb_pokok").value = p && p.pokok ? Number(p.pokok).toLocaleString("id-ID") : "";
+  document.getElementById("pb_angsuranPokok").value = p && p.angsuranPokok ? Number(p.angsuranPokok).toLocaleString("id-ID") : "";
+  document.getElementById("pb_bungaBulan").value = p && p.bungaBulan ? Number(p.bungaBulan).toLocaleString("id-ID") : "";
+  document.getElementById("pb_tenor").value = p && p.tenorBulan ? p.tenorBulan : "";
+  document.getElementById("pb_catatCair").checked = false;
+  // Pencairan hanya relevan saat MENCATAT pinjaman baru; saat edit, uang
+  // cair sudah/semestinya tercatat sebelumnya.
+  document.getElementById("pb_cairField").style.display = p ? "none" : "block";
+  document.getElementById("pinjamanModal").classList.add("open");
+}
+["pb_pokok", "pb_angsuranPokok", "pb_bungaBulan", "ba_pokok", "ba_bunga"].forEach(id => attachNumberFormatting(document.getElementById(id)));
+document.getElementById("pb_addBtn").addEventListener("click", () => openPinjamanModal(null));
+document.getElementById("pinjamanForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const id = document.getElementById("pb_id").value;
+  const existing = state.pinjamanBank.find(x => x.id === id) || null;
+  const pokok = parseNumberInput(document.getElementById("pb_pokok").value);
+  const bank = document.getElementById("pb_bank").value.trim();
+  if (!bank || !(pokok > 0)) { alert("Isi nama bank/pemberi pinjaman dan pokok pinjaman terlebih dahulu."); return; }
+  const tanggal = document.getElementById("pb_tanggal").value || hariIniIso();
+  const p = {
+    ...(existing || {}),
+    id: id || uid(),
+    bank,
+    keterangan: document.getElementById("pb_keterangan").value.trim(),
+    tanggal,
+    pokok,
+    angsuranPokok: parseNumberInput(document.getElementById("pb_angsuranPokok").value),
+    bungaBulan: parseNumberInput(document.getElementById("pb_bungaBulan").value),
+    tenorBulan: parseInt(document.getElementById("pb_tenor").value, 10) || 0
+  };
+  const catatCair = !existing && document.getElementById("pb_catatCair").checked;
+  if (catatCair && guardPeriodeTerkunci(tanggal)) return;
+  if (existing) Object.assign(existing, p); else state.pinjamanBank.push(p);
+  if (catatCair) {
+    const txn = {
+      id: uid(), sumberPinjamanId: p.id, tipe: "Masuk", status: "lunas", tanggal,
+      jumlah: pokok, kategori: KATEGORI_PINJAMAN_CAIR,
+      keterangan: `Pencairan pinjaman ${p.bank}${p.keterangan ? ` (${p.keterangan})` : ""}`,
+      extra: p.bank, catatan: "Otomatis dari Catat Pinjaman — bukan pendapatan (tidak dihitung di Laba Rugi)"
+    };
+    state.kasUsaha.transactions.push(txn);
+    mirrorKasUsahaUpsert(txn, null);
+  }
+  saveState();
+  mirrorCompanyProfileUpsert();
+  closeModals();
+  renderAll();
+});
+let bayarPinjamanId = null;
+function openBayarAngsuranModal(p) {
+  bayarPinjamanId = p.id;
+  const sisa = pinjamanSisa(p);
+  document.getElementById("bayarAngsuranModalTitle").textContent = `Bayar Angsuran — ${p.bank}`;
+  document.getElementById("ba_tanggal").value = hariIniIso();
+  const pokokDefault = Math.min(p.angsuranPokok || 0, sisa) || sisa;
+  document.getElementById("ba_pokok").value = pokokDefault ? Number(pokokDefault).toLocaleString("id-ID") : "";
+  document.getElementById("ba_bunga").value = p.bungaBulan ? Number(p.bungaBulan).toLocaleString("id-ID") : "";
+  document.getElementById("ba_catatan").value = "";
+  document.getElementById("ba_sisaInfo").textContent =
+    `Sisa pokok saat ini ${rupiah(sisa)}. Angsuran pokok mengurangi sisa pinjaman (tampil di Neraca); bunga masuk beban Laba Rugi.`;
+  document.getElementById("bayarAngsuranModal").classList.add("open");
+}
+document.getElementById("bayarAngsuranForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const p = state.pinjamanBank.find(x => x.id === bayarPinjamanId);
+  if (!p) { closeModals(); return; }
+  const tanggal = document.getElementById("ba_tanggal").value;
+  const pokok = parseNumberInput(document.getElementById("ba_pokok").value);
+  const bunga = parseNumberInput(document.getElementById("ba_bunga").value);
+  const catatan = document.getElementById("ba_catatan").value.trim();
+  if (!tanggal || !(pokok + bunga > 0)) { alert("Isi tanggal dan jumlah angsuran (pokok dan/atau bunga) terlebih dahulu."); return; }
+  if (guardPeriodeTerkunci(tanggal)) return;
+  const sisa = pinjamanSisa(p);
+  if (pokok > sisa && !confirm(`Angsuran pokok ${rupiah(pokok)} LEBIH BESAR dari sisa pokok pinjaman (${rupiah(sisa)}).\n\nTetap catat sesuai angka ini? (sisa pinjaman akan dianggap 0)`)) return;
+  const txns = [];
+  if (pokok > 0) txns.push({
+    id: uid(), sumberPinjamanId: p.id, tipe: "Keluar", status: "lunas", tanggal, jumlah: pokok,
+    kategori: KATEGORI_PINJAMAN_POKOK, keterangan: `Angsuran pokok pinjaman ${p.bank}`,
+    extra: p.bank, catatan: catatan || "Otomatis dari Bayar Angsuran — pokok, bukan beban Laba Rugi"
+  });
+  if (bunga > 0) txns.push({
+    id: uid(), sumberPinjamanId: p.id, tipe: "Keluar", status: "lunas", tanggal, jumlah: bunga,
+    kategori: KATEGORI_PINJAMAN_BUNGA, keterangan: `Bunga pinjaman ${p.bank}`,
+    extra: p.bank, catatan: catatan || "Otomatis dari Bayar Angsuran"
+  });
+  txns.forEach(t => { state.kasUsaha.transactions.push(t); mirrorKasUsahaUpsert(t, null); });
+  saveState();
+  closeModals();
+  renderAll();
+});
+document.getElementById("pb_table").addEventListener("click", e => {
+  const bayarBtn = e.target.closest("[data-bayar-pinjaman]");
+  const editBtn = e.target.closest("[data-edit-pinjaman]");
+  const delBtn = e.target.closest("[data-delete-pinjaman]");
+  if (bayarBtn) {
+    const p = state.pinjamanBank.find(x => x.id === bayarBtn.dataset.bayarPinjaman);
+    if (p) openBayarAngsuranModal(p);
+  } else if (editBtn) {
+    openPinjamanModal(state.pinjamanBank.find(x => x.id === editBtn.dataset.editPinjaman));
+  } else if (delBtn) {
+    const p = state.pinjamanBank.find(x => x.id === delBtn.dataset.deletePinjaman);
+    if (!p) return;
+    if (!confirm(`Hapus catatan pinjaman ${p.bank} (pokok ${rupiah(p.pokok || 0)})?\n\nTransaksi Kas pencairan/angsuran yang sudah tercatat TIDAK ikut terhapus (riwayat uang tetap), tapi sisa pinjamannya hilang dari Neraca.`)) return;
+    state.pinjamanBank = state.pinjamanBank.filter(x => x.id !== p.id);
+    saveState();
+    mirrorCompanyProfileUpsert();
+    renderAll();
+  }
+});
+
 // ----- Anggaran Biaya bulanan -----
 function anggaranRealisasiBulanIni() {
   const bulanIni = hariIniIso().slice(0, 7);
@@ -7957,8 +8153,14 @@ document.getElementById("kld_toPwBtn").addEventListener("click", () => {
 });
 
 // ===== Laporan Keuangan =====
+// Pergerakan neraca yang lewat Kas tapi BUKAN pendapatan/beban: pencairan
+// pinjaman bank bukan penghasilan, dan angsuran POKOK pinjaman bukan beban
+// (bunga-nya tetap beban lewat kategori Beban Bunga Pinjaman). Keduanya
+// dikeluarkan dari Laba Rugi supaya laba tidak menggelembung/menyusut palsu.
+const KATEGORI_NON_LABA_RUGI = new Set([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK]);
 function computeLabaRugi(mulai, selesai) {
-  const txns = state.kasUsaha.transactions.filter(t => (t.status || "lunas") === "lunas" && t.tanggal >= mulai && t.tanggal <= selesai);
+  const txns = state.kasUsaha.transactions.filter(t => (t.status || "lunas") === "lunas" && t.tanggal >= mulai && t.tanggal <= selesai &&
+    !KATEGORI_NON_LABA_RUGI.has(t.kategori || ""));
   const byKategori = {};
   txns.forEach(t => {
     const key = t.kategori || "(Tanpa Kategori)";
@@ -8052,8 +8254,11 @@ function computeNeraca(tanggal) {
   const utangUsaha = (state.utangUsaha || [])
     .filter(u => (u.tanggal || u.jatuhTempo || "") <= tanggal)
     .reduce((s, u) => s + Math.max(0, utangSisa(u, tanggal)), 0);
-  const modalPemilik = totalAset - utangUsaha;
-  return { saldoKas, piutangUsaha, nilaiStok, piutangKaryawan, asetTetapNilaiBuku, totalAset, utangUsaha, modalPemilik };
+  // Sisa pokok pinjaman bank/leasing per tanggal neraca (fitur 17/12).
+  const utangBank = totalUtangBank(tanggal);
+  const totalKewajiban = utangUsaha + utangBank;
+  const modalPemilik = totalAset - totalKewajiban;
+  return { saldoKas, piutangUsaha, nilaiStok, piutangKaryawan, asetTetapNilaiBuku, totalAset, utangUsaha, utangBank, totalKewajiban, modalPemilik };
 }
 function renderLabaRugi() {
   const mulaiInput = document.getElementById("lr_mulai");
@@ -8092,7 +8297,8 @@ function renderNeraca() {
   `;
   document.getElementById("nr_kewajibanRows").innerHTML = `
     <div class="summary-row"><span>Utang Usaha (sisa belum lunas)</span><strong>${rupiah(n.utangUsaha)}</strong></div>
-    <div class="summary-row total"><span>Total Kewajiban</span><strong>${rupiah(n.utangUsaha)}</strong></div>
+    <div class="summary-row"><span>Pinjaman Bank / Leasing (sisa pokok)</span><strong>${rupiah(n.utangBank)}</strong></div>
+    <div class="summary-row total"><span>Total Kewajiban</span><strong>${rupiah(n.totalKewajiban)}</strong></div>
   `;
   const modalEl = document.getElementById("nr_modal");
   modalEl.textContent = rupiah(n.modalPemilik);
@@ -8292,6 +8498,7 @@ function buildLaporanKeuanganPrintHtml() {
       <tr><td>Aset Tetap (nilai buku)</td><td class="r">${rupiah(Math.round(nr.asetTetapNilaiBuku))}</td></tr>
       <tr class="total-row"><td>Total Aset</td><td class="r">${rupiah(nr.totalAset)}</td></tr>
       <tr><td>Utang Usaha (sisa belum lunas)</td><td class="r">- ${rupiah(nr.utangUsaha)}</td></tr>
+      <tr><td>Pinjaman Bank / Leasing (sisa pokok)</td><td class="r">- ${rupiah(nr.utangBank)}</td></tr>
       <tr class="total-row"><td>Total Modal Pemilik (Aset - Kewajiban)</td><td class="r">${rupiah(nr.modalPemilik)}</td></tr>
     </table>
     <p style="font-size:11px; color:#777; margin-top:6px;">Neraca sederhana berbasis kas — aset tetap dihitung dari harga beli dikurangi penyusutan garis lurus; nilai stok &amp; piutang karyawan memakai posisi saat laporan dibuat.</p>
@@ -8337,6 +8544,7 @@ document.getElementById("lk_exportExcelBtn").addEventListener("click", () => {
     { Pos: "Aset Tetap (nilai buku setelah penyusutan)", Jumlah: Math.round(neraca.asetTetapNilaiBuku) },
     { Pos: "Total Aset", Jumlah: neraca.totalAset },
     { Pos: "Utang Usaha (sisa belum lunas)", Jumlah: neraca.utangUsaha },
+    { Pos: "Pinjaman Bank / Leasing (sisa pokok)", Jumlah: neraca.utangBank },
     { Pos: "Total Modal Pemilik (Aset - Kewajiban)", Jumlah: neraca.modalPemilik }
   ]), "Neraca");
   const forecast = computeCashFlowForecast(8);
@@ -16448,6 +16656,7 @@ function renderAll() {
   renderAsetTetap();
   renderQc();
   renderUtangUsaha();
+  renderPinjamanBank();
   renderAnggaranBiaya();
   renderAnggaranSettings();
   renderKasOpname();

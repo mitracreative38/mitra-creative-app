@@ -583,6 +583,7 @@
               <tbody></tbody>
             </table>
           </div>
+          <p class="muted" style="font-size:12px; margin-top:8px;">Catatan: <strong>pencairan pinjaman bank</strong> dan <strong>angsuran pokok pinjaman</strong> sengaja TIDAK dihitung di Laba Rugi (bukan pendapatan/beban — lihat posisi pinjaman di Neraca &amp; panel Pinjaman Bank di Kas Perusahaan). Bunga pinjaman tetap dihitung sebagai beban.</p>
         </div>
       </div>
 
@@ -1350,6 +1351,27 @@
           </table>
         </div>
         <p class="muted" style="font-size:12px;">Catat belanja tempo (utang ke toko/pemasok) di sini. Saat dibayar, klik 💰 — pembayarannya otomatis jadi transaksi Kas Perusahaan.</p>
+      </div>
+
+      <div class="panel" id="ku_pinjamanPanel">
+        <div class="toolbar" style="justify-content:space-between;">
+          <h3 style="margin:0;">Pinjaman Bank / Leasing</h3>
+          <button class="btn-primary" id="pb_addBtn">+ Catat Pinjaman</button>
+        </div>
+        <div class="summary-rows" style="margin-bottom:10px;">
+          <div class="summary-row"><span>Total Sisa Pokok Pinjaman</span><strong class="bad" id="pb_totalSisa">Rp 0</strong></div>
+          <div class="summary-row"><span>Bunga Pinjaman Dibayar Tahun Ini</span><strong id="pb_bungaTahunIni">Rp 0</strong></div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl" id="pb_table">
+            <thead><tr>
+              <th>Bank / Keterangan</th><th>Tanggal</th><th class="num">Pokok Pinjaman</th><th class="num">Angsuran/Bln</th>
+              <th class="num">Pokok Dibayar</th><th class="num">Sisa Pokok</th><th>Status</th><th></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="muted" style="font-size:12px;">Tanggungan pinjaman bank/leasing tampil sebagai kewajiban di <strong>Neraca</strong>. Bayar angsuran lewat tombol 💵 — otomatis jadi catatan Kas Keluar: <strong>angsuran pokok</strong> (mengurangi sisa pinjaman, TIDAK dihitung beban di Laba Rugi) dan <strong>bunga</strong> (beban di Laba Rugi). Pencairan pinjaman juga bukan pendapatan.</p>
       </div>
 
       <div class="panel" id="ku_anggaranPanel">
@@ -3565,6 +3587,56 @@
     <div class="modal-head"><h3>Foto Bukti</h3><button class="icon-btn" data-close-modal>✕</button></div>
     <img id="lkFoto_img" src="" alt="foto bukti" style="width:100%; border-radius:8px;">
     <p class="muted" id="lkFoto_ket" style="font-size:12px; margin-top:8px;"></p>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="pinjamanModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="pinjamanModalTitle">Catat Pinjaman Bank</h3><button class="icon-btn" data-close-modal>✕</button></div>
+    <form id="pinjamanForm">
+      <input type="hidden" id="pb_id">
+      <div class="form-grid">
+        <div class="field"><label>Bank / Pemberi Pinjaman</label><input type="text" id="pb_bank" required placeholder="mis. BRI / BCA / leasing"></div>
+        <div class="field"><label>No. Perjanjian / Keterangan</label><input type="text" id="pb_keterangan" placeholder="opsional"></div>
+        <div class="field"><label>Tanggal Cair / Mulai Dicatat</label><input type="date" id="pb_tanggal"></div>
+        <div class="field"><label>Pokok Pinjaman (Rp)</label><input type="text" inputmode="numeric" id="pb_pokok" placeholder="0"></div>
+        <div class="field"><label>Angsuran Pokok / Bulan (Rp, opsional)</label><input type="text" inputmode="numeric" id="pb_angsuranPokok" placeholder="0"></div>
+        <div class="field"><label>Bunga / Bulan (Rp, opsional)</label><input type="text" inputmode="numeric" id="pb_bungaBulan" placeholder="0"></div>
+        <div class="field"><label>Tenor (bulan, opsional)</label><input type="number" id="pb_tenor" min="0" placeholder="mis. 36"></div>
+        <div class="field full" id="pb_cairField">
+          <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; cursor:pointer;">
+            <input type="checkbox" id="pb_catatCair" style="width:auto; margin-top:3px;">
+            <span>Catat pencairan sebagai uang masuk Kas Perusahaan (hanya untuk pinjaman yang <strong>baru cair</strong> — bukan pendapatan, tidak dihitung di Laba Rugi)</span>
+          </label>
+        </div>
+        <div class="field full">
+          <p class="muted" style="font-size:12px; margin:0;">Pinjaman lama yang sudah berjalan: isi <strong>sisa pokok saat ini</strong> sebagai Pokok Pinjaman dan JANGAN centang pencairan — angsuran berikutnya tinggal dicatat lewat tombol 💵.</p>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" data-close-modal>Batal</button>
+        <button type="submit" class="btn-primary">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="bayarAngsuranModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="bayarAngsuranModalTitle">Bayar Angsuran</h3><button class="icon-btn" data-close-modal>✕</button></div>
+    <form id="bayarAngsuranForm">
+      <div class="form-grid">
+        <div class="field"><label>Tanggal Bayar</label><input type="date" id="ba_tanggal"></div>
+        <div class="field"><label>Angsuran Pokok (Rp)</label><input type="text" inputmode="numeric" id="ba_pokok" placeholder="0"></div>
+        <div class="field"><label>Bunga (Rp)</label><input type="text" inputmode="numeric" id="ba_bunga" placeholder="0"></div>
+        <div class="field"><label>Catatan</label><input type="text" id="ba_catatan" placeholder="opsional"></div>
+        <div class="field full"><p class="muted" style="font-size:12px; margin:0;" id="ba_sisaInfo"></p></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" data-close-modal>Batal</button>
+        <button type="submit" class="btn-primary">Catat Pembayaran</button>
+      </div>
+    </form>
   </div>
 </div>
 
