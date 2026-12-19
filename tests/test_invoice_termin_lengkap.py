@@ -4,8 +4,10 @@ from playwright.sync_api import sync_playwright
 # kosong -- harga deal & rincian sub total yang disahkan tidak ada, termin
 # lain (lunas/belum ditagih) tidak terlihat, sisa tagihan tidak ada.
 # Yang diuji pada cetak invoice:
-# 1. Rincian Nilai Kontrak: sub total per kelompok dari penawaran yang
-#    disahkan + penyesuaian harga deal/nego + baris Nilai Kontrak.
+# 1. Rincian & Spesifikasi Pekerjaan (revisi Owner 19/12): ITEM LENGKAP
+#    dari penawaran/RAB yang disahkan -- uraian, spesifikasi, volume,
+#    satuan, jumlah per item + header kelompok + penyesuaian harga
+#    deal/nego + baris Nilai Kontrak. (Dulu hanya sub total per kelompok.)
 # 2. Status Termin Pembayaran: semua termin tampil -- Lunas (termin 1),
 #    TAGIHAN INI (termin 2), Belum ditagih (termin 3 & 4).
 # 3. Ringkasan: Nilai Kontrak, Sudah Dibayar Sebelumnya, Total Tagihan Ini,
@@ -28,7 +30,7 @@ with sync_playwright() as p:
           kepada: 'PT. KLA TEKNOLOGI INDONESIA', alamatKlien: '', perihal: 'Renovasi KLA Computer',
           kategori: KATEGORI_PEKERJAAN[0], status: 'disetujui', diskon: 0, ppn: 0, pph: 0, biayaLain: 0,
           items: [
-            { id: 'i1', uraian: 'Neon box', spesifikasi: '', satuan: 'unit', volume: 2, hargaSatuan: 100000000, kelompok: 'BARANG' },
+            { id: 'i1', uraian: 'Neon box', spesifikasi: 'Rangka hollow 4x4, acrylic 3mm, LED modul', satuan: 'unit', volume: 2, hargaSatuan: 100000000, kelompok: 'BARANG' },
             { id: 'i2', uraian: 'Jasa pasang', spesifikasi: '', satuan: 'ls', volume: 1, hargaSatuan: 100000000, kelompok: 'JASA' }
           ], skemaPembayaran: [], nego: [], syarat: '', penutup: '' };
         state.penawaran.push(pw);
@@ -58,13 +60,15 @@ with sync_playwright() as p:
 
     teks = page.evaluate("document.getElementById('printArea').textContent")
 
-    # ===== 1. Rincian nilai kontrak =====
-    assert "Rincian Nilai Kontrak" in teks and "BARANG" in teks and "JASA" in teks, "sub total kelompok harus tampil"
+    # ===== 1. Rincian & spesifikasi pekerjaan (item lengkap) =====
+    assert "Rincian & Spesifikasi Pekerjaan" in teks and "BARANG" in teks and "JASA" in teks, "header kelompok harus tampil"
+    assert "Neon box" in teks and "Jasa pasang" in teks, "uraian item dari penawaran harus tercetak di invoice"
+    assert "Rangka hollow 4x4, acrylic 3mm, LED modul" in teks, "SPESIFIKASI item harus tercetak di invoice"
     assert "Rp 200.000.000" in teks and "Rp 100.000.000" in teks, teks[:400]
     assert "Penyesuaian Harga Deal/Nego" in teks and "- Rp 5.000.000" in teks, \
         "harga deal 295jt beda dari total dokumen 300jt harus tampil sebagai penyesuaian"
     assert "Nilai Kontrak (Harga Deal)" in teks and "Rp 295.000.000" in teks
-    print("Skenario 1 (rincian nilai kontrak: sub total BARANG/JASA + penyesuaian nego + harga deal 295jt) OK")
+    print("Skenario 1 (rincian item + spesifikasi sesuai penawaran + penyesuaian nego + harga deal 295jt) OK")
 
     # ===== 2. Status semua termin =====
     assert "Status Termin Pembayaran" in teks
@@ -145,7 +149,7 @@ with sync_playwright() as p:
         document.getElementById('printArea').innerHTML = buildInvoicePrintHtml(polos, polos.invoices[0]);
         const t = document.getElementById('printArea').textContent;
         return { tagihan: t.includes('Rp 500.000') && t.includes('Total Tagihan Ini'),
-          tanpaTermin: !t.includes('Status Termin'), tanpaRincian: !t.includes('Rincian Nilai Kontrak') };
+          tanpaTermin: !t.includes('Status Termin'), tanpaRincian: !t.includes('Rincian & Spesifikasi') };
       }
     """)
     assert st4["tagihan"] and st4["tanpaTermin"] and st4["tanpaRincian"], st4

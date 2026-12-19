@@ -6033,27 +6033,37 @@ function buildInvoicePrintHtml(p, inv) {
   }
   const doc = dokSumberProyek(p);
   const nilaiKontrak = p.nilaiKontrak || 0;
-  // Rincian nilai kontrak: sub total per kelompok dari dokumen sumber
-  // (ringkas -- item detailnya sudah ada di penawaran/MOU).
+  // Revisi Owner (19/12): invoice WAJIB mencantumkan RINCIAN & SPESIFIKASI
+  // pekerjaan sesuai penawaran/RAB sumbernya (sebelumnya hanya sub total
+  // per bagian). Dipakai mesin yang sama dengan cetak Penawaran:
+  // samarkanPphKeItems -> PPh dibagi proporsional ke jumlah tiap item
+  // (tanpa baris PPh terlihat klien); harga satuan tetap tidak dicetak.
   let rincianKontrakRows = "";
   if (doc && (doc.items || []).length) {
-    const groups = groupItemsByKelompok(doc.items);
+    const { groups } = samarkanPphKeItems(doc);
     const t = penawaranTotals(doc);
-    // PPh disamarkan (28/10, konsisten dgn cetak Penawaran/MOU/addendum):
-    // nilainya dibagi proporsional ke sub total tiap bagian pekerjaan
-    // (sisa pembulatan di baris terakhir) dan baris PPh tidak dicetak.
-    const subtotalTampil = bagiPphKeDaftar(groups.map(g => g.subtotal), t.subtotal, t.pphValue);
-    rincianKontrakRows = groups.map((g, i) => `
-      <tr><td>${escapeHtml(g.kelompok || "Pekerjaan sesuai dokumen " + (doc.nomor || ""))}</td><td class="r">${rupiah(subtotalTampil[i])}</td></tr>
-    `).join("");
-    if (doc.diskon) rincianKontrakRows += `<tr><td>Diskon (${doc.diskon}%)</td><td class="r">- ${rupiah(t.diskonValue)}</td></tr>`;
-    if (doc.ppn) rincianKontrakRows += `<tr><td>PPN (${doc.ppn}%)</td><td class="r">${rupiah(t.ppnValue)}</td></tr>`;
-    if (doc.biayaLain) rincianKontrakRows += `<tr><td>Biaya Lain-lain</td><td class="r">${rupiah(doc.biayaLain)}</td></tr>`;
+    let nomorUrutInv = 0;
+    rincianKontrakRows = groups.map(group => {
+      const header = group.kelompok
+        ? `<tr style="background:#f3f4f6;"><td colspan="5"><strong>${escapeHtml(group.kelompok)}</strong></td><td class="r"><strong>${rupiah(group.subtotalTampil)}</strong></td></tr>`
+        : "";
+      return header + group.items.map((it, i) => `<tr>
+        <td class="c">${group.kelompok ? String.fromCharCode(97 + (i % 26)) + "." : ++nomorUrutInv}</td>
+        <td>${escapeHtml(it.uraian)}</td>
+        <td>${escapeHtml(it.spesifikasi || "-")}</td>
+        <td class="r">${it.volume || 0}</td>
+        <td>${escapeHtml(it.satuan || "-")}</td>
+        <td class="r">${rupiah(group.tampil[i])}</td>
+      </tr>`).join("");
+    }).join("");
+    if (doc.diskon) rincianKontrakRows += `<tr><td colspan="5">Diskon (${doc.diskon}%)</td><td class="r">- ${rupiah(t.diskonValue)}</td></tr>`;
+    if (doc.ppn) rincianKontrakRows += `<tr><td colspan="5">PPN (${doc.ppn}%)</td><td class="r">${rupiah(t.ppnValue)}</td></tr>`;
+    if (doc.biayaLain) rincianKontrakRows += `<tr><td colspan="5">Biaya Lain-lain</td><td class="r">${rupiah(doc.biayaLain)}</td></tr>`;
     // Harga deal hasil nego bisa berbeda dari total dokumen -- tampilkan
     // sebagai baris penyesuaian supaya angkanya jujur sampai ke kontrak.
     if (Math.round(t.total) !== Math.round(nilaiKontrak) && nilaiKontrak > 0) {
       const selisih = nilaiKontrak - t.total;
-      rincianKontrakRows += `<tr><td>Penyesuaian Harga Deal/Nego</td><td class="r">${selisih < 0 ? "- " : "+ "}${rupiah(Math.abs(selisih))}</td></tr>`;
+      rincianKontrakRows += `<tr><td colspan="5">Penyesuaian Harga Deal/Nego</td><td class="r">${selisih < 0 ? "- " : "+ "}${rupiah(Math.abs(selisih))}</td></tr>`;
     }
   }
   // Status semua termin: lunas / tagihan ini / sudah ditagih / belum ditagih.
@@ -6102,11 +6112,11 @@ function buildInvoicePrintHtml(p, inv) {
       ${nilaiKontrak ? `<tr><td>Nilai Kontrak</td><td>:</td><td><strong>${rupiah(nilaiKontrak)}</strong> (harga deal yang disahkan)</td></tr>` : ""}
     </table>
     ${rincianKontrakRows ? `
-    <p class="doc-p" style="margin-bottom:4px;"><strong>Rincian Nilai Kontrak</strong> <span class="muted" style="font-size:11px;">(sesuai ${doc && doc.nomor ? escapeHtml(doc.nomor) : "dokumen"} yang disahkan)</span></p>
+    <p class="doc-p" style="margin-bottom:4px;"><strong>Rincian &amp; Spesifikasi Pekerjaan</strong> <span class="muted" style="font-size:11px;">(sesuai ${doc && doc.nomor ? escapeHtml(doc.nomor) : "dokumen"} yang disahkan)</span></p>
     <table class="doc-items">
-      <thead><tr><th>Bagian Pekerjaan</th><th class="r">Sub Total</th></tr></thead>
+      <thead><tr><th class="c" style="width:34px;">No</th><th>Uraian Pekerjaan</th><th>Spesifikasi</th><th class="r">Volume</th><th>Satuan</th><th class="r">Jumlah</th></tr></thead>
       <tbody>${rincianKontrakRows}
-        <tr><td><strong>Nilai Kontrak (Harga Deal)</strong></td><td class="r"><strong>${rupiah(nilaiKontrak)}</strong></td></tr>
+        <tr><td colspan="5"><strong>Nilai Kontrak (Harga Deal)</strong></td><td class="r"><strong>${rupiah(nilaiKontrak)}</strong></td></tr>
       </tbody>
     </table>` : ""}
     <p class="doc-p" style="margin-bottom:4px;"><strong>Tagihan Ini</strong></p>
