@@ -18487,7 +18487,7 @@ function kunciTxnImpor(t) { return `${t.tanggal}|${t.tipe}|${Math.round(t.jumlah
 function bacaCsvImpor(text, book) {
   const rows = parseCsvText(text);
   if (!rows.length) return { book, baru: [], duplikat: [], invalid: 0, terkunci: 0 };
-  let kolom = { tanggal: 0, tipe: 1, jumlah: 2, kategori: 3, keterangan: 4, catatan: 5 };
+  let kolom = { tanggal: 0, tipe: 1, jumlah: 2, kategori: 3, keterangan: 4, catatan: 5, pajak_masa: -1 };
   let mulai = 0;
   const head = rows[0].map(x => x.trim().toLowerCase());
   if (head.includes("tanggal")) {
@@ -18501,7 +18501,7 @@ function bacaCsvImpor(text, book) {
   });
   for (let i = mulai; i < rows.length; i++) {
     const r = rows[i];
-    const amb = k => (r[kolom[k]] || "").trim();
+    const amb = k => (kolom[k] >= 0 ? (r[kolom[k]] || "") : "").trim();
     let tipe = amb("tipe");
     tipe = /^(masuk|cr|kredit|\+)$/i.test(tipe) ? "Masuk" : /^(keluar|db|debit|-)$/i.test(tipe) ? "Keluar" : "";
     const t = {
@@ -18509,6 +18509,10 @@ function bacaCsvImpor(text, book) {
       kategori: amb("kategori") || (tipe === "Masuk" ? (book === "kasUsaha" ? "Pendapatan Lain-lain" : "Lainnya") : (book === "kasUsaha" ? "Biaya Lain-lain" : "Lainnya")),
       keterangan: amb("keterangan") || "(impor e-statement)", catatan: amb("catatan")
     };
+    // Setoran PPh Final bisa bertaut masa pajak (kolom pajak_masa, YYYY-MM)
+    // supaya langsung terhitung "Disetor" di tab Pajak & SPT Tahunan.
+    const masa = amb("pajak_masa");
+    if (/^\d{4}-\d{2}$/.test(masa)) t.pajakMasa = masa;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t.tanggal) || !t.tipe || !(t.jumlah > 0)) { hasil.invalid++; continue; }
     if (book === "kasUsaha" && state.periodeTerkunci && t.tanggal.slice(0, 7) <= state.periodeTerkunci) { hasil.terkunci++; continue; }
     const k = kunciTxnImpor(t);
@@ -18569,6 +18573,7 @@ document.getElementById("imp_submitBtn").addEventListener("click", () => {
       keterangan: r.keterangan, kategori: r.kategori, extra: "",
       catatan: (r.catatan ? r.catatan + " · " : "") + "impor e-statement"
     };
+    if (r.pajakMasa) txn.pajakMasa = r.pajakMasa;
     if (book === "kasUsaha") txn.proyekId = "";
     state[book].transactions.push(txn);
     ids.push(txn.id);

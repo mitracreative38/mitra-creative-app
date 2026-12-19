@@ -14,12 +14,13 @@ from playwright.sync_api import sync_playwright
 # 4. Batalkan impor terakhir -> 3 transaksi hilang lagi.
 # 5. Tombol di Kas Pribadi membuka modal dengan judul Kas Pribadi.
 
-CSV = """tanggal,tipe,jumlah,kategori,keterangan,catatan
-2026-03-05,Masuk,7000000,Pendapatan Jasa,"pembayaran klien dup, sudah ada",BCA
-2026-03-10,Masuk,10000000,Pendapatan Jasa,"NS BYR RENOV, klien baru",Mandiri
-2026-03-25,Keluar,23102868,Angsuran Pokok Pinjaman,Angsuran pokok KUM Mandiri,Mandiri KUM
-2026-03-25,Keluar,835992,Beban Bunga Pinjaman,Bunga KUM Mandiri,Mandiri KUM
-31-03-2026,Masuk,5000000,Pendapatan Jasa,tanggal salah format,x
+CSV = """tanggal,tipe,jumlah,kategori,keterangan,catatan,pajak_masa
+2026-03-05,Masuk,7000000,Pendapatan Jasa,"pembayaran klien dup, sudah ada",BCA,
+2026-03-10,Masuk,10000000,Pendapatan Jasa,"NS BYR RENOV, klien baru",Mandiri,
+2026-03-25,Keluar,23102868,Angsuran Pokok Pinjaman,Angsuran pokok KUM Mandiri,Mandiri KUM,
+2026-03-25,Keluar,835992,Beban Bunga Pinjaman,Bunga KUM Mandiri,Mandiri KUM,
+2026-04-30,Keluar,1533167,Pajak PPh Final,Setor PPh Final 0.5% via MPN,Mandiri,2026-03
+31-03-2026,Masuk,5000000,Pendapatan Jasa,tanggal salah format,x,
 """
 
 with sync_playwright() as p:
@@ -45,19 +46,19 @@ with sync_playwright() as p:
     page.set_input_files("#imp_file", files=[{"name": "estatement.csv", "mimeType": "text/csv", "buffer": CSV.encode()}])
     page.wait_for_timeout(400)
     ringkas = page.evaluate("document.getElementById('imp_ringkas').textContent")
-    assert "Baru: 3" in ringkas and "Duplikat (sudah ada di kas): 1" in ringkas and "Tidak valid: 1" in ringkas, ringkas
-    assert page.evaluate("document.getElementById('imp_submitBtn').textContent") == "Impor 3 transaksi"
+    assert "Baru: 4" in ringkas and "Duplikat (sudah ada di kas): 1" in ringkas and "Tidak valid: 1" in ringkas, ringkas
+    assert page.evaluate("document.getElementById('imp_submitBtn').textContent") == "Impor 4 transaksi"
     tabel = page.evaluate("document.querySelector('#imp_previewTable tbody').textContent")
-    assert "duplikat — dilewati" in tabel and tabel.count("BARU") == 3, tabel[:200]
-    print("Skenario 1 (pratinjau: 3 baru, 1 duplikat, 1 tidak valid) OK")
+    assert "duplikat — dilewati" in tabel and tabel.count("BARU") == 4, tabel[:200]
+    print("Skenario 1 (pratinjau: 4 baru, 1 duplikat, 1 tidak valid) OK")
 
     # ===== 2. Impor =====
     page.evaluate("document.getElementById('imp_submitBtn').click()")
     page.wait_for_timeout(400)
     n_kini = page.evaluate("state.kasUsaha.transactions.length")
-    assert n_kini == n_awal + 3, f"harus bertambah tepat 3: {n_awal} -> {n_kini}"
+    assert n_kini == n_awal + 4, f"harus bertambah tepat 4: {n_awal} -> {n_kini}"
     baru = page.evaluate("state.kasUsaha.transactions.filter(t => (t.catatan||'').includes('impor e-statement'))")
-    assert len(baru) == 3 and all(t["status"] == "lunas" for t in baru)
+    assert len(baru) == 4 and all(t["status"] == "lunas" for t in baru)
     assert sum(1 for t in baru if t["jumlah"] == 7000000) == 0, "duplikat 7jt tidak boleh ikut"
     beban_bunga = page.evaluate("""
       state.kasUsaha.transactions.filter(t => t.kategori === 'Beban Bunga Pinjaman').reduce((s,t)=>s+t.jumlah,0)
@@ -70,19 +71,21 @@ with sync_playwright() as p:
         return tot.includes('23102868'); }
     """)
     assert not ada_pokok_di_lr, "angsuran POKOK tidak boleh muncul sebagai beban Laba Rugi"
-    print("Skenario 2 (impor 3 baris; duplikat dilewati; pokok di luar LR, bunga jadi beban) OK")
+    setor = page.evaluate("pphFinalDisetorMasa('2026-03')")
+    assert setor == 1533167, f"pajak_masa harus membuat setoran terhitung Disetor utk masa 2026-03: {setor}"
+    print("Skenario 2 (impor 4 baris; duplikat dilewati; pokok di luar LR; pajak_masa tertaut tab Pajak) OK")
 
     # ===== 3. Upload ulang -> semua duplikat; forceDup mengaktifkan lagi =====
     page.evaluate("document.querySelector('[data-impor-kas=\"kasUsaha\"]').click()")
     page.set_input_files("#imp_file", files=[{"name": "estatement.csv", "mimeType": "text/csv", "buffer": CSV.encode()}])
     page.wait_for_timeout(400)
     ringkas2 = page.evaluate("document.getElementById('imp_ringkas').textContent")
-    assert "Baru: 0" in ringkas2 and "Duplikat (sudah ada di kas): 4" in ringkas2, ringkas2
+    assert "Baru: 0" in ringkas2 and "Duplikat (sudah ada di kas): 5" in ringkas2, ringkas2
     assert page.evaluate("document.getElementById('imp_submitBtn').disabled"), "tanpa baris baru tombol harus nonaktif"
     page.evaluate("document.getElementById('imp_forceDup').click()")
     page.wait_for_timeout(150)
     assert not page.evaluate("document.getElementById('imp_submitBtn').disabled")
-    assert page.evaluate("document.getElementById('imp_submitBtn').textContent") == "Impor 4 transaksi"
+    assert page.evaluate("document.getElementById('imp_submitBtn').textContent") == "Impor 5 transaksi"
     page.evaluate("document.getElementById('imp_forceDup').click()")  # matikan lagi, jangan impor
     page.evaluate("closeModals()")
     print("Skenario 3 (upload ulang semua terdeteksi duplikat; forceDup opsional) OK")
