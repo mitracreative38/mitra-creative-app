@@ -4377,11 +4377,14 @@ function computePemeriksaanIntegrasi() {
   (state.proyek || []).forEach(p => (p.invoices || []).forEach(inv => {
     if (inv.status !== "dibayar") return;
     if (state.kasUsaha.transactions.some(t => t.sumberInvoiceId === inv.id)) return;
+    // Sudah diperiksa & ditandai pengguna bahwa kas-nya memang sudah
+    // tercatat (manual ATAU lewat impor e-statement bank, yang tanggal/
+    // jumlahnya bisa beda dari invoice sehingga tak terdeteksi otomatis).
+    if (inv.kasManualOk) return;
     // Kemungkinan sudah dicatat manual: ada Kas Masuk proyek yang sama
     // dengan jumlah persis sama -- jangan dibuatkan lagi (bisa dobel).
     const adaManual = state.kasUsaha.transactions.some(t =>
       t.tipe === "Masuk" && t.proyekId === p.id && (t.jumlah || 0) === (inv.jumlah || 0) && !t.sumberInvoiceId);
-    if (adaManual && inv.kasManualOk) return; // sudah diperiksa & ditandai cocok oleh pengguna
     (adaManual ? invoiceMungkinManual : invoiceTanpaKas).push({ proyekId: p.id, proyekNama: p.nama, inv });
   }));
   if (invoiceTanpaKas.length) {
@@ -4724,7 +4727,7 @@ function renderPemeriksaanIntegrasi() {
         <div class="summary-row" style="align-items:flex-start; gap:10px;">
           <span style="flex:1;">${t.icon} <strong>${escapeHtml(t.judul)}</strong><br><small class="muted">${escapeHtml(t.detail)}</small></span>
           <span style="white-space:nowrap;">
-            ${t.fix === "invoiceKas" ? `<button class="btn-ghost" data-fix-invoice-kas="${i}">⚡ Catat ke Kas</button>` : ""}
+            ${t.fix === "invoiceKas" ? `<button class="btn-ghost" data-fix-invoice-kas="${i}">⚡ Catat ke Kas</button> <button class="btn-ghost" data-fix-invoice-kas-sudah="${i}">✔️ Sudah Tercatat (impor/bank)</button>` : ""}
             ${t.fix === "invoiceManualOk" ? `<button class="btn-ghost" data-fix-invoice-manual-ok="${i}">✔️ Tandai Sudah Cocok</button>` : ""}
             ${t.fix === "proyekHilang" ? `<button class="btn-ghost" data-fix-proyek-hilang="${i}">🧹 Lepas Kaitan</button>` : ""}
             ${t.fix === "kasPribadiTerputus" ? `<button class="btn-ghost" data-fix-kas-pribadi="${i}">👤 Catat ke Kas Perusahaan</button>` : ""}
@@ -4738,8 +4741,27 @@ function renderPemeriksaanIntegrasi() {
 }
 document.getElementById("dash_periksaBtn").addEventListener("click", renderPemeriksaanIntegrasi);
 document.getElementById("dash_integrasiHasil").addEventListener("click", e => {
-  const fixBtn = e.target.closest("[data-fix-invoice-kas]");
+  const fixBtn = e.target.closest("[data-fix-invoice-kas]:not([data-fix-invoice-kas-sudah])");
+  const sudahBtn = e.target.closest("[data-fix-invoice-kas-sudah]");
   const okBtn = e.target.closest("[data-fix-invoice-manual-ok]");
+  if (sudahBtn) {
+    const temuan = computePemeriksaanIntegrasi().find(t => t.fix === "invoiceKas");
+    if (temuan && temuan.data.length &&
+        confirm(`Tandai ${temuan.data.length} invoice ini SUDAH tercatat kas-nya (lewat impor e-statement bank atau catatan manual yang tanggal/jumlahnya beda)?\n${temuan.data.map(x => `- ${x.inv.nomor} (${x.proyekNama})`).join("\n")}\n\nInvoice-invoice ini tidak akan diminta dicatat ulang ke Kas — mencegah pencatatan dobel.`)) {
+      const proyekTersentuh = new Set();
+      temuan.data.forEach(x => {
+        x.inv.kasManualOk = true;
+        proyekTersentuh.add(x.proyekId);
+      });
+      proyekTersentuh.forEach(pid => {
+        const p = state.proyek.find(y => y.id === pid);
+        if (p) mirrorProyekUpsert(p);
+      });
+      saveState();
+      renderPemeriksaanIntegrasi();
+    }
+    return;
+  }
   const lepasBtn = e.target.closest("[data-fix-proyek-hilang]");
   const priveBtn = e.target.closest("[data-fix-kas-pribadi]");
   const tautanBtn = e.target.closest("[data-fix-tautan-gantung]");
@@ -4990,10 +5012,28 @@ const bookConfig = {
   }
 };
 
+// Seleksi multi-baris per buku kas untuk Hapus Terpilih (id transaksi).
+const kasSelection = { kasUsaha: new Set(), kasPribadi: new Set() };
+function updateKasBulkUi(book) {
+  const p = bookConfig[book].prefix;
+  const btn = document.getElementById(`${p}_bulkDelBtn`);
+  const cnt = document.getElementById(`${p}_bulkDelCount`);
+  const selAll = document.getElementById(`${p}_selAll`);
+  if (!btn || !cnt || !selAll) return;
+  const n = kasSelection[book].size;
+  cnt.textContent = n;
+  btn.style.display = n ? "" : "none";
+  const boxes = Array.from(document.querySelectorAll(`#${p}_table tbody input.sel-txn`));
+  selAll.checked = boxes.length > 0 && boxes.every(b => b.checked);
+}
+
 function renderKasBook(book) {
   const cfg = bookConfig[book];
   const p = cfg.prefix;
   const sum = kasSummary(book);
+  // Buang id terpilih yang transaksinya sudah tidak ada (sudah terhapus).
+  const adaId = new Set(state[book].transactions.map(t => t.id));
+  kasSelection[book].forEach(id => { if (!adaId.has(id)) kasSelection[book].delete(id); });
 
   const saldoInput = document.getElementById(`${p}_saldoAwal`);
   if (document.activeElement !== saldoInput) saldoInput.value = formatNumberInput(sum.saldoAwal);
@@ -5032,9 +5072,10 @@ function renderKasBook(book) {
 
   const tbody = document.querySelector(`#${p}_table tbody`);
   tbody.innerHTML = "";
-  const colCount = book === "kasUsaha" ? 8 : 7;
+  const colCount = book === "kasUsaha" ? 9 : 8;
   if (!rows.length) {
     tbody.innerHTML = `<tr class="empty-row"><td colspan="${colCount}">Belum ada transaksi</td></tr>`;
+    updateKasBulkUi(book);
     return;
   }
   const statusLabel = { lunas: "Lunas", pending: "Piutang", menunggu_persetujuan: "Menunggu Persetujuan" };
@@ -5046,6 +5087,7 @@ function renderKasBook(book) {
       ? `<td><span class="badge ${statusBadgeClass[status]}">${statusLabel[status]}</span></td>`
       : "";
     tr.innerHTML = `
+      <td><input type="checkbox" class="sel-txn" data-selid="${t.id}" ${kasSelection[book].has(t.id) ? "checked" : ""}></td>
       <td>${formatTanggal(t.tanggal)}</td>
       <td>${escapeHtml(t.keterangan)}</td>
       <td>${escapeHtml(t.kategori || "-")}</td>
@@ -5064,6 +5106,7 @@ function renderKasBook(book) {
     `;
     tbody.appendChild(tr);
   });
+  updateKasBulkUi(book);
 }
 
 // ===== Rendering: Proyek =====
@@ -17255,6 +17298,64 @@ document.getElementById("txnForm").addEventListener("submit", async e => {
   mirrorKasTxnUpsert(book, txn, existing);
   renderAll();
   closeModals();
+});
+
+// ===== Pilih banyak + Hapus Terpilih di tabel kas =====
+// Centang beberapa transaksi (atau "pilih semua yang tampil" sesuai filter)
+// lalu hapus sekaligus dengan SATU konfirmasi — untuk membersihkan catatan
+// lama secara massal (mis. sebelum impor ulang dari e-statement bank).
+[["kasUsaha", "ku"], ["kasPribadi", "kp"]].forEach(([book, p]) => {
+  document.getElementById(`${p}_table`).addEventListener("change", e => {
+    const box = e.target.closest("input.sel-txn");
+    if (!box) return;
+    if (box.checked) kasSelection[book].add(box.dataset.selid);
+    else kasSelection[book].delete(box.dataset.selid);
+    updateKasBulkUi(book);
+  });
+  document.getElementById(`${p}_selAll`).addEventListener("change", e => {
+    document.querySelectorAll(`#${p}_table tbody input.sel-txn`).forEach(box => {
+      box.checked = e.target.checked;
+      if (e.target.checked) kasSelection[book].add(box.dataset.selid);
+      else kasSelection[book].delete(box.dataset.selid);
+    });
+    updateKasBulkUi(book);
+  });
+  document.getElementById(`${p}_bulkDelBtn`).addEventListener("click", () => {
+    const targets = state[book].transactions.filter(t => kasSelection[book].has(t.id));
+    if (!targets.length) { updateKasBulkUi(book); return; }
+    // Periode tutup buku: transaksi terkunci dilewati, bukan menggagalkan semuanya.
+    const bolehHapus = [], terkunci = [];
+    targets.forEach(t => {
+      const kunciSendiri = state.periodeTerkunci && (t.tanggal || "").slice(0, 7) <= state.periodeTerkunci;
+      const tautan = book === "kasPribadi" ? tautanUsahaDariPribadi(t.id) : null;
+      const kunciTautan = tautan && state.periodeTerkunci && (tautan.tanggal || "").slice(0, 7) <= state.periodeTerkunci;
+      if (kunciSendiri || kunciTautan) terkunci.push(t); else bolehHapus.push({ t, tautan });
+    });
+    if (!bolehHapus.length) {
+      alert(`Semua ${terkunci.length} transaksi terpilih ada di periode yang sudah ditutup bukunya (≤ ${state.periodeTerkunci}). Buka kunci periode di Pengaturan dulu bila memang ingin menghapusnya.`);
+      return;
+    }
+    const total = bolehHapus.reduce((s, x) => s + (x.t.jumlah || 0), 0);
+    const adaTautan = bolehHapus.filter(x => x.tautan).length;
+    if (!confirm(`Hapus ${bolehHapus.length} transaksi terpilih (total ${rupiah(total)})?` +
+      (adaTautan ? `\n\n${adaTautan} di antaranya punya pasangan otomatis di Kas Perusahaan yang ikut terhapus.` : "") +
+      (terkunci.length ? `\n\n${terkunci.length} transaksi lain dilewati karena periodenya sudah ditutup bukunya.` : "") +
+      `\n\nTindakan ini tidak bisa dibatalkan.`)) return;
+    const hapusId = new Set(bolehHapus.map(x => x.t.id));
+    state[book].transactions = state[book].transactions.filter(t => !hapusId.has(t.id));
+    bolehHapus.forEach(x => {
+      if (x.tautan) {
+        state.kasUsaha.transactions = state.kasUsaha.transactions.filter(y => y.id !== x.tautan.id);
+        mirrorKasUsahaDelete(x.tautan.id, x.tautan);
+      }
+      mirrorKasTxnDelete(book, x.t.id, x.t);
+      kasSelection[book].delete(x.t.id);
+    });
+    saveState();
+    renderAll();
+    alert(`${bolehHapus.length} transaksi dihapus (total ${rupiah(total)}).` +
+      (terkunci.length ? ` ${terkunci.length} dilewati karena periode terkunci.` : ""));
+  });
 });
 
 // Edit / delete delegation for kas tables
