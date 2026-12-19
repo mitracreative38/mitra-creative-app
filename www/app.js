@@ -2647,6 +2647,20 @@ function subkonDibayar(p, subkonId) {
     .filter(t => t.tipe === "Keluar" && t.kategori === "Biaya Subkontraktor" && t.subkonId === subkonId && (t.status || "lunas") !== "menunggu_persetujuan")
     .reduce((s, t) => s + (t.jumlah || 0), 0);
 }
+function invoiceDibayarDiluarKasProyek(p, txns) {
+  const semuaKas = state.kasUsaha.transactions;
+  const terpakai = new Set();
+  let total = 0;
+  (p.invoices || []).forEach(inv => {
+    if (inv.status !== "dibayar" || !inv.kasManualOk || !(inv.jumlah > 0)) return;
+    if (semuaKas.some(t => t.sumberInvoiceId === inv.id)) return;
+    const kembar = txns.find(t => t.tipe === "Masuk" && !t.sumberInvoiceId && !terpakai.has(t) &&
+      (t.jumlah || 0) === inv.jumlah && (t.status || "lunas") !== "menunggu_persetujuan");
+    if (kembar) { terpakai.add(kembar); return; }
+    total += inv.jumlah;
+  });
+  return total;
+}
 function projectCalc(p) {
   const txns = proyekKasTxns(p);
   // Material yang diambil dari stok gudang untuk proyek ini (Stok Keluar
@@ -2663,7 +2677,13 @@ function projectCalc(p) {
   const realisasiLain = sumTxns(txns, "Keluar", ["Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain"]);
   const totalBiaya = realisasiBahan + realisasiUpah + realisasiSubkon + realisasiLain;
 
-  const terminDiterima = sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "lunas");
+  // Invoice "Dibayar" yang uangnya masuk lewat impor rekening bank (tanpa
+  // kaitan proyek di Kas) tetap dihitung sebagai termin diterima, supaya
+  // halaman Proyek selaras dengan Kas & Laba Rugi. Tidak dobel: invoice
+  // yang sudah punya catatan Kas (sumberInvoiceId) atau Kas Masuk proyek
+  // dengan jumlah persis sama tidak dihitung lagi.
+  const terminDariInvoice = invoiceDibayarDiluarKasProyek(p, txns);
+  const terminDiterima = sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "lunas") + terminDariInvoice;
   const terminPiutang = sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "pending");
 
   const anggaranBahan = p.biayaBahan || 0;
@@ -2677,7 +2697,7 @@ function projectCalc(p) {
   // tetap memakai rumus lama (nilai kontrak - biaya).
   const isMaintenance = p.tipe === "maintenance";
   const basisPendapatan = isMaintenance
-    ? sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "lunas")
+    ? terminDiterima
     : (p.nilaiKontrak || 0);
   const margin = basisPendapatan - totalBiaya;
   const marginPct = basisPendapatan ? margin / basisPendapatan : 0;
@@ -3137,7 +3157,8 @@ document.getElementById("kal_grid").addEventListener("click", e => {
 });
 
 // ===== Gelombang 1 kontrol uang: Utang Usaha, Anggaran Biaya, Opname Kas =====
-const KATEGORI_BIAYA = KATEGORI_USAHA.filter(k => !k.startsWith("Pendapatan"));
+const KATEGORI_BIAYA = KATEGORI_USAHA.filter(k => !k.startsWith("Pendapatan") &&
+  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET);
 function utangDibayar(utangId, sampaiTanggal) {
   return state.kasUsaha.transactions
     .filter(t => t.sumberUtangId === utangId && (t.status || "lunas") !== "menunggu_persetujuan")
@@ -4612,6 +4633,44 @@ function computePemeriksaanIntegrasi() {
     });
   }
 
+  // 12b. Kas Keluar "Pembelian Aset Tetap" per tahun harus punya padanan di
+  // menu Aset Tetap -- kalau tidak, Neraca kehilangan nilai asetnya
+  // (uangnya keluar dari kas tapi tidak muncul sebagai aset).
+  const tahunBeli = {};
+  state.kasUsaha.transactions.forEach(t => {
+    if (t.tipe !== "Keluar" || t.kategori !== KATEGORI_PEMBELIAN_ASET || (t.status || "lunas") === "menunggu_persetujuan") return;
+    const th = (t.tanggal || "").slice(0, 4);
+    tahunBeli[th] = (tahunBeli[th] || 0) + Math.max(0, t.jumlah || 0);
+  });
+  Object.keys(tahunBeli).sort().forEach(th => {
+    const terdaftar = (state.asetTetap || []).filter(a => (a.tanggalBeli || "").startsWith(th))
+      .reduce((s, a) => s + (a.hargaBeli || 0), 0);
+    const kurang = tahunBeli[th] - terdaftar;
+    if (kurang > 1000) {
+      temuan.push({
+        icon: "🏗️", page: "asetTetap", fix: "",
+        judul: `Pembelian aset ${th} senilai ${rupiah(kurang)} belum didaftarkan di Aset Tetap`,
+        detail: `Kas Perusahaan mencatat Kas Keluar "${KATEGORI_PEMBELIAN_ASET}" ${th} total ${rupiah(tahunBeli[th])}, tapi Aset Tetap yang dibeli tahun itu baru ${rupiah(terdaftar)}. Daftarkan asetnya (kendaraan/tanah/mesin) di menu Aset Tetap supaya Neraca dan penyusutan benar.`,
+        data: []
+      });
+    }
+  });
+
+  // 12c. Kategori Kas Perusahaan di luar daftar baku: tidak terbaca benar
+  // oleh Anggaran, Margin Proyek & ringkasan laporan.
+  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK,
+    KATEGORI_PINJAMAN_BUNGA, "Pajak PPh Final", "Pengembalian Dana/Non-Pendapatan"]));
+  const katAsing = state.kasUsaha.transactions.filter(t => t.kategori && !katBaku.has(t.kategori));
+  if (katAsing.length) {
+    const namaKat = [...new Set(katAsing.map(t => t.kategori))];
+    temuan.push({
+      icon: "🏷️", page: "kasUsaha", fix: "",
+      judul: `${katAsing.length} transaksi Kas Perusahaan memakai kategori tidak baku`,
+      detail: `Kategori: ${namaKat.map(k => `"${escapeHtml(k)}"`).join(", ")} (total ${rupiah(katAsing.reduce((s, t) => s + Math.max(0, t.jumlah || 0), 0))}). Ganti ke kategori baku lewat tombol edit transaksi supaya terbaca benar di Anggaran, Margin Proyek & laporan.`,
+      data: katAsing
+    });
+  }
+
   // 13. Tautan antar-menu yang menggantung (data lama, sebelum hapus
   // klien/penawaran/RAB otomatis melepas kaitan): klienId dokumen menunjuk
   // klien terhapus, catatan addendum/survey berstatus "penawaran" yang
@@ -4819,7 +4878,7 @@ document.getElementById("dash_integrasiHasil").addEventListener("click", e => {
   if (priveBtn) {
     const temuan = computePemeriksaanIntegrasi().find(t => t.fix === "kasPribadiTerputus");
     if (!temuan || !temuan.data.length) { renderPemeriksaanIntegrasi(); return; }
-    if (!confirm(`Catat ${temuan.data.length} penarikan dana pribadi (total ${rupiah(temuan.data.reduce((s, t) => s + (t.jumlah || 0), 0))}) sebagai Kas Keluar di Kas Perusahaan?\n\nSetiap transaksi dibuatkan pasangan otomatis berkategori "Biaya Lain-lain" dengan tanggal & jumlah yang sama, sehingga saldo dan laporan perusahaan kembali benar.`)) return;
+    if (!confirm(`Catat ${temuan.data.length} penarikan dana pribadi (total ${rupiah(temuan.data.reduce((s, t) => s + (t.jumlah || 0), 0))}) sebagai Kas Keluar di Kas Perusahaan?\n\nSetiap transaksi dibuatkan pasangan otomatis berkategori "${KATEGORI_PRIVE_USAHA}" dengan tanggal & jumlah yang sama, sehingga saldo dan laporan perusahaan kembali benar.`)) return;
     let terkunci = 0;
     temuan.data.forEach(t => {
       if (state.periodeTerkunci && (t.tanggal || "").slice(0, 7) <= state.periodeTerkunci) { terkunci++; return; }
@@ -8238,7 +8297,18 @@ document.getElementById("kld_toPwBtn").addEventListener("click", () => {
 // pinjaman bank bukan penghasilan, dan angsuran POKOK pinjaman bukan beban
 // (bunga-nya tetap beban lewat kategori Beban Bunga Pinjaman). Keduanya
 // dikeluarkan dari Laba Rugi supaya laba tidak menggelembung/menyusut palsu.
-const KATEGORI_NON_LABA_RUGI = new Set([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK]);
+// Prive (penarikan Owner) & pembelian aset tetap juga bukan beban: prive
+// mengurangi modal, pembelian aset jadi Aset Tetap di Neraca (bebannya
+// muncul bertahap sebagai penyusutan). Gaji Owner otomatis tetap beban
+// (kategori Biaya Operasional) sesuai pengaturan Owner.
+const KATEGORI_NON_LABA_RUGI = new Set([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK,
+  KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET]);
+function totalKasKeluarKategori(kategori, mulai, selesai) {
+  return state.kasUsaha.transactions
+    .filter(t => t.tipe === "Keluar" && t.kategori === kategori &&
+      (t.status || "lunas") !== "menunggu_persetujuan" && t.tanggal >= mulai && t.tanggal <= selesai)
+    .reduce((s, t) => s + Math.max(0, t.jumlah || 0), 0);
+}
 function computeLabaRugi(mulai, selesai) {
   const txns = state.kasUsaha.transactions.filter(t => (t.status || "lunas") === "lunas" && t.tanggal >= mulai && t.tanggal <= selesai &&
     !KATEGORI_NON_LABA_RUGI.has(t.kategori || ""));
@@ -8357,6 +8427,11 @@ function renderLabaRugi() {
   labaEl.className = "stat-value " + (labaBersih >= 0 ? "good" : "bad");
   const penyusutan = Math.round(computePenyusutanPeriode(mulaiInput.value, selesaiInput.value));
   document.getElementById("lr_penyusutan").textContent = rupiah(penyusutan);
+  [["lr_prive", KATEGORI_PRIVE_USAHA], ["lr_pembelianAset", KATEGORI_PEMBELIAN_ASET], ["lr_angsuranPokok", KATEGORI_PINJAMAN_POKOK]]
+    .forEach(([id, kat]) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = rupiah(totalKasKeluarKategori(kat, mulaiInput.value, selesaiInput.value));
+    });
   const setelahEl = document.getElementById("lr_labaSetelahPenyusutan");
   setelahEl.textContent = rupiah(labaBersih - penyusutan);
   setelahEl.className = labaBersih - penyusutan >= 0 ? "" : "bad";
@@ -8658,6 +8733,7 @@ function renderPajakSpt() {
   document.getElementById("spt_pribadiRows").innerHTML = `
     <div class="summary-row"><span>NPWP Pribadi Owner</span><strong>${escapeHtml(state.npwpOwner || "— isi di Pengaturan")}</strong></div>
     <div class="summary-row"><span>Prive/Gaji Owner diterima ${tahun} (catatan Kas Pribadi)</span><strong>${rupiah(prive)}</strong></div>
+    <div class="summary-row"><span>Prive diambil dari Kas Perusahaan ${tahun}</span><strong>${rupiah(totalKasKeluarKategori(KATEGORI_PRIVE_USAHA, `${tahun}-01-01`, `${tahun}-12-31`))}</strong></div>
     <div class="summary-row"><span>Gaji Owner otomatis dicatat perusahaan ${tahun}</span><strong>${rupiah(gajiOwnerThn)}</strong></div>
   `;
   document.getElementById("spt_pribadiPanduan").innerHTML = `
@@ -17246,7 +17322,7 @@ function buatTxnUsahaDariPribadi(t) {
     status: "lunas",
     tanggal: t.tanggal,
     jumlah: t.jumlah,
-    kategori: "Biaya Lain-lain",
+    kategori: KATEGORI_PRIVE_USAHA,
     keterangan: `Prive/penarikan dana pribadi Owner${t.keterangan ? ` — ${t.keterangan}` : ""}`,
     extra: "Owner",
     catatan: "Otomatis dari Kas Pribadi"

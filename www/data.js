@@ -60,7 +60,13 @@ const SEED_DATA = {
   ]
 };
 
-const KATEGORI_USAHA = ["Pendapatan Jasa", "Pendapatan Sewa Aset", "Pendapatan Lain-lain", "Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain"];
+// Dua kategori Kas Keluar yang BUKAN beban usaha (dikecualikan dari Laba
+// Rugi): prive = uang usaha yang dipakai pribadi Owner (mengurangi modal),
+// pembelian aset tetap = uang berubah jadi aset (masuk Neraca lewat menu
+// Aset Tetap, bebannya muncul bertahap sebagai penyusutan).
+const KATEGORI_PRIVE_USAHA = "Prive/Gaji Owner";
+const KATEGORI_PEMBELIAN_ASET = "Pembelian Aset Tetap";
+const KATEGORI_USAHA = ["Pendapatan Jasa", "Pendapatan Sewa Aset", "Pendapatan Lain-lain", "Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain", KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET];
 const KLIEN_TAHAP = ["Leads", "Penawaran Terkirim", "Nego", "Deal/SPK", "Selesai", "Hilang"];
 const KLIEN_SUMBER = ["Referral", "Online/Sosmed", "Pameran", "Follow-up Lama", "Lainnya"];
 const KLIEN_KONTAK_TIPE = ["Pusat", "Area"];
