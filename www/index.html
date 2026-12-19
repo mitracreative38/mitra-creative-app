@@ -1342,6 +1342,7 @@
           </select>
           <button class="btn-ghost" id="ku_exportCsv">⬇ Export CSV</button>
           <button class="btn-ghost" data-impor-kas="kasUsaha">📥 Impor e-Statement</button>
+          <button class="btn-ghost" id="ku_rapikanBtn">🪄 Rapikan Otomatis</button>
           <button class="btn-ghost" id="ku_printBtn">🖨️ Cetak</button>
           <button class="btn-ghost" id="ku_bulkDelBtn" style="display:none; color:#b91c1c; border-color:#fca5a5;">🗑️ Hapus Terpilih (<span id="ku_bulkDelCount">0</span>)</button>
         </div>
@@ -3337,6 +3338,44 @@
         <button type="button" class="btn-ghost" id="imp_undoBtn">↩️ Batalkan impor terakhir</button>
         <button type="button" class="btn-primary" id="imp_submitBtn" disabled>Impor</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="rapikanModal">
+  <div class="modal" style="max-width:760px;">
+    <div class="modal-head"><h3>🪄 Rapikan Otomatis — Ganti Catatan dari e-Statement</h3><button class="icon-btn" data-close-modal>✕</button></div>
+    <p class="muted" style="font-size:12px; margin-top:0;">Satu klik untuk semuanya: catatan pendapatan lama & setoran pajak lama <strong>dihapus</strong> (cadangan CSV otomatis terunduh dulu), data e-statement <strong>diimpor</strong> (duplikat otomatis dilewati), semua invoice "Dibayar" <strong>ditandai anti-dobel</strong>, dan pinjaman bank <strong>tercatat</strong>. Transaksi di periode tutup buku tidak disentuh.</p>
+    <div class="form-grid">
+      <div class="field full"><label>1. File CSV transaksi bank (wajib)</label><input type="file" id="rap_fileTxn" accept=".csv,text/csv"></div>
+      <div class="field full"><label>2. File CSV setoran pajak (opsional)</label><input type="file" id="rap_filePajak" accept=".csv,text/csv"></div>
+      <div class="field full">
+        <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; cursor:pointer;">
+          <input type="checkbox" id="rap_hapusMasuk" checked style="width:auto; margin-top:3px;">
+          <span>Hapus dulu semua <strong>Kas Masuk Lunas</strong> berkategori Pendapatan (catatan lama yang digantikan data bank; piutang/pending tidak ikut)</span>
+        </label>
+        <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; cursor:pointer;">
+          <input type="checkbox" id="rap_hapusPajak" checked style="width:auto; margin-top:3px;">
+          <span>Hapus juga catatan Keluar lama berkategori <strong>"Pajak PPh Final"</strong> (digantikan setoran riil dari rekening)</span>
+        </label>
+        <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; cursor:pointer;">
+          <input type="checkbox" id="rap_tandaiInvoice" checked style="width:auto; margin-top:3px;">
+          <span>Tandai semua invoice "Dibayar" sebagai <strong>sudah tercatat</strong> (supaya tidak diminta dicatat ulang — anti dobel)</span>
+        </label>
+      </div>
+      <div class="field full" style="border-top:1px solid #e5e7eb; padding-top:10px;">
+        <label style="margin-bottom:6px;">3. Catat pinjaman bank berjalan (opsional — kosongkan bila tidak ada)</label>
+      </div>
+      <div class="field"><label>Bank / Pemberi Pinjaman</label><input type="text" id="rap_pinjBank" placeholder="mis. Bank Mandiri (KUM)"></div>
+      <div class="field"><label>Sisa Pokok Saat Ini (Rp)</label><input type="text" inputmode="numeric" id="rap_pinjPokok" placeholder="0"></div>
+      <div class="field"><label>Angsuran Pokok / Bulan (Rp)</label><input type="text" inputmode="numeric" id="rap_pinjAngsuran" placeholder="0"></div>
+      <div class="field"><label>Bunga / Bulan (Rp)</label><input type="text" inputmode="numeric" id="rap_pinjBunga" placeholder="0"></div>
+      <div class="field"><label>Sisa Tenor (bulan)</label><input type="number" id="rap_pinjTenor" min="0" placeholder="mis. 4"></div>
+    </div>
+    <div id="rap_ringkas" class="muted" style="font-size:13px; margin:10px 0;"></div>
+    <div class="form-actions">
+      <button type="button" class="btn-ghost" data-close-modal>Batal</button>
+      <button type="button" class="btn-primary" id="rap_runBtn" disabled>🪄 Jalankan Semua</button>
     </div>
   </div>
 </div>

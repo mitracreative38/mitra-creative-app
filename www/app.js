@@ -18703,6 +18703,130 @@ document.getElementById("imp_undoBtn").addEventListener("click", () => {
   alert(`${kena.length} transaksi impor dibatalkan.`);
 });
 
+// ===== Rapikan Otomatis — permintaan Owner 19/12 =====
+// Owner kesulitan menjalankan pembersihan manual bertahap (hapus catatan
+// lama -> impor e-statement -> tandai invoice -> catat pinjaman). Tombol
+// "Rapikan Otomatis" di Kas Perusahaan menjalankan SEMUANYA sekali klik:
+// 1. Unduh cadangan CSV berisi catatan yang akan dihapus (pengaman).
+// 2. Hapus Kas Masuk Lunas berkategori Pendapatan* + Keluar "Pajak PPh
+//    Final" lama (periode tutup buku dilewati, piutang pending aman).
+// 3. Impor CSV transaksi bank + CSV setoran pajak (anti-duplikat tetap
+//    jalan; bisa dibatalkan lewat "Batalkan impor terakhir").
+// 4. Tandai semua invoice "Dibayar" kasManualOk (anti catat-ulang dobel).
+// 5. Catat pinjaman bank berjalan bila kolomnya diisi.
+let rapFile = { txn: "", pajak: "" };
+function rapHitungHapus() {
+  const hapusMasuk = document.getElementById("rap_hapusMasuk").checked;
+  const hapusPajak = document.getElementById("rap_hapusPajak").checked;
+  const kena = [], terkunci = [];
+  state.kasUsaha.transactions.forEach(t => {
+    const target =
+      (hapusMasuk && t.tipe === "Masuk" && (t.status || "lunas") === "lunas" && (t.kategori || "").startsWith("Pendapatan")) ||
+      (hapusPajak && t.tipe === "Keluar" && t.kategori === KATEGORI_PAJAK_PPH_FINAL);
+    if (!target) return;
+    if (state.periodeTerkunci && (t.tanggal || "").slice(0, 7) <= state.periodeTerkunci) terkunci.push(t);
+    else kena.push(t);
+  });
+  return { kena, terkunci };
+}
+function rapRingkas() {
+  const { kena, terkunci } = rapHitungHapus();
+  const totalHapus = kena.reduce((s, t) => s + (t.jumlah || 0), 0);
+  const nTxn = rapFile.txn ? parseCsvText(rapFile.txn).length - 1 : 0;
+  const nPajak = rapFile.pajak ? parseCsvText(rapFile.pajak).length - 1 : 0;
+  document.getElementById("rap_ringkas").innerHTML =
+    `Akan dihapus: <strong>${kena.length}</strong> catatan lama (total ${rupiah(totalHapus)})` +
+    (terkunci.length ? ` — ${terkunci.length} dilewati (periode terkunci)` : "") +
+    `.<br>Akan diimpor: <strong>${Math.max(0, nTxn)}</strong> transaksi bank` +
+    (nPajak > 0 ? ` + <strong>${nPajak}</strong> setoran pajak` : "") +
+    ` (duplikat otomatis dilewati). Cadangan CSV terunduh otomatis sebelum penghapusan.`;
+  document.getElementById("rap_runBtn").disabled = !rapFile.txn;
+}
+document.getElementById("ku_rapikanBtn").addEventListener("click", () => {
+  rapFile = { txn: "", pajak: "" };
+  ["rap_fileTxn", "rap_filePajak"].forEach(id => { document.getElementById(id).value = ""; });
+  ["rap_pinjBank", "rap_pinjPokok", "rap_pinjAngsuran", "rap_pinjBunga", "rap_pinjTenor"].forEach(id => { document.getElementById(id).value = ""; });
+  ["rap_hapusMasuk", "rap_hapusPajak", "rap_tandaiInvoice"].forEach(id => { document.getElementById(id).checked = true; });
+  rapRingkas();
+  document.getElementById("rapikanModal").classList.add("open");
+});
+[["rap_fileTxn", "txn"], ["rap_filePajak", "pajak"]].forEach(([id, key]) => {
+  document.getElementById(id).addEventListener("change", e => {
+    const f = e.target.files[0];
+    if (!f) { rapFile[key] = ""; rapRingkas(); return; }
+    const rd = new FileReader();
+    rd.onload = () => { rapFile[key] = String(rd.result || ""); rapRingkas(); };
+    rd.readAsText(f);
+  });
+});
+["rap_hapusMasuk", "rap_hapusPajak"].forEach(id =>
+  document.getElementById(id).addEventListener("change", rapRingkas));
+document.getElementById("rap_runBtn").addEventListener("click", () => {
+  if (!rapFile.txn) { alert("Pilih dulu file CSV transaksi bank (langkah 1)."); return; }
+  const { kena, terkunci } = rapHitungHapus();
+  const totalHapus = kena.reduce((s, t) => s + (t.jumlah || 0), 0);
+  const pinjBank = document.getElementById("rap_pinjBank").value.trim();
+  const pinjPokok = parseNumberInput(document.getElementById("rap_pinjPokok").value);
+  if (pinjBank && !(pinjPokok > 0)) { alert("Isi Sisa Pokok pinjaman (lebih dari 0), atau kosongkan nama bank bila tidak ingin mencatat pinjaman."); return; }
+  if (!confirm(`Jalankan Rapikan Otomatis?\n\n1. Hapus ${kena.length} catatan lama (total ${rupiah(totalHapus)})${terkunci.length ? ` — ${terkunci.length} dilewati karena periode terkunci` : ""} (cadangan CSV terunduh dulu)\n2. Impor data e-statement${rapFile.pajak ? " + setoran pajak" : ""} (duplikat dilewati)\n3. Tandai invoice "Dibayar" anti-dobel${pinjBank ? `\n4. Catat pinjaman ${pinjBank} sisa ${rupiah(pinjPokok)}` : ""}\n\nLanjutkan?`)) return;
+  // 1. Cadangan dulu, baru hapus.
+  if (kena.length) {
+    const lines = ["Tanggal,Tipe,Status,Keterangan,Kategori,Klien / Proyek Terkait,Jumlah,Catatan"];
+    kena.forEach(t => lines.push([t.tanggal, t.tipe, (t.status || "lunas"), t.keterangan, t.kategori, t.extra, t.jumlah, t.catatan].map(csvEscape).join(",")));
+    downloadFile(`cadangan_sebelum_rapikan_${hariIniIso()}.csv`, lines.join("\n"), "text/csv");
+    const hapusId = new Set(kena.map(t => t.id));
+    state.kasUsaha.transactions = state.kasUsaha.transactions.filter(t => !hapusId.has(t.id));
+    kena.forEach(t => mirrorKasUsahaDelete(t.id, t));
+  }
+  // 2. Impor (dedup dihitung SETELAH penghapusan, jadi akurat).
+  const ids = [];
+  let totalBaru = 0, totalDup = 0;
+  [rapFile.txn, rapFile.pajak].forEach(text => {
+    if (!text) return;
+    const hasil = bacaCsvImpor(text, "kasUsaha");
+    totalDup += hasil.duplikat.length;
+    hasil.baru.forEach(r => {
+      const txn = {
+        id: uid(), tipe: r.tipe, status: "lunas", tanggal: r.tanggal, jumlah: r.jumlah,
+        keterangan: r.keterangan, kategori: r.kategori, extra: "", proyekId: "",
+        catatan: (r.catatan ? r.catatan + " · " : "") + "impor e-statement"
+      };
+      if (r.pajakMasa) txn.pajakMasa = r.pajakMasa;
+      state.kasUsaha.transactions.push(txn);
+      ids.push(txn.id);
+      mirrorKasTxnUpsert("kasUsaha", txn, null);
+      totalBaru++;
+    });
+  });
+  if (ids.length) state._imporTerakhir = { book: "kasUsaha", ids, waktu: hariIniIso() };
+  // 3. Invoice "Dibayar" tidak boleh diminta dicatat ulang.
+  let nInvoice = 0;
+  if (document.getElementById("rap_tandaiInvoice").checked) {
+    (state.proyek || []).forEach(p => {
+      let tersentuh = false;
+      (p.invoices || []).forEach(inv => {
+        if (inv.status === "dibayar" && !inv.kasManualOk) { inv.kasManualOk = true; tersentuh = true; nInvoice++; }
+      });
+      if (tersentuh) mirrorProyekUpsert(p);
+    });
+  }
+  // 4. Pinjaman berjalan (tanpa pencairan — pinjaman lama).
+  if (pinjBank && pinjPokok > 0) {
+    state.pinjamanBank.push({
+      id: uid(), bank: pinjBank, keterangan: "Dicatat via Rapikan Otomatis (sisa pokok berjalan)",
+      tanggal: hariIniIso(), pokok: pinjPokok,
+      angsuranPokok: parseNumberInput(document.getElementById("rap_pinjAngsuran").value),
+      bungaBulan: parseNumberInput(document.getElementById("rap_pinjBunga").value),
+      tenorBulan: parseInt(document.getElementById("rap_pinjTenor").value, 10) || 0
+    });
+    mirrorCompanyProfileUpsert();
+  }
+  saveState();
+  renderAll();
+  closeModals();
+  alert(`Rapikan Otomatis selesai ✅\n\n- Dihapus: ${kena.length} catatan lama (cadangan CSV sudah terunduh)${terkunci.length ? `\n- Dilewati (periode terkunci): ${terkunci.length}` : ""}\n- Diimpor: ${totalBaru} transaksi (duplikat dilewati: ${totalDup})\n- Invoice ditandai anti-dobel: ${nInvoice}${pinjBank ? `\n- Pinjaman ${pinjBank} tercatat` : ""}\n\nLaporan Keuangan & tab Pajak sekarang mengikuti angka bank. Kalau ada yang keliru, impornya bisa dibatalkan lewat Impor e-Statement → "Batalkan impor terakhir".`);
+});
+
 // ===== Cetak Kas Perusahaan / Kas Pribadi =====
 function buildKasPrintHtml(book) {
   const cfg = bookConfig[book];
