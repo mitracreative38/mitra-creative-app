@@ -18449,6 +18449,154 @@ function downloadFile(filename, content, mime) {
 document.getElementById("ku_exportCsv").addEventListener("click", () => exportCsv("kasUsaha"));
 document.getElementById("kp_exportCsv").addEventListener("click", () => exportCsv("kasPribadi"));
 
+// ===== Impor e-Statement (CSV) — permintaan Owner 19/12 =====
+// Banyak transaksi nyata (e-statement bank) belum tercatat. Tombol
+// "Impor e-Statement" di Kas Perusahaan & Kas Pribadi menerima CSV
+// (tanggal,tipe,jumlah,kategori,keterangan,catatan), menampilkan
+// PRATINJAU dulu, dan otomatis MELEWATI baris yang sudah ada di kas
+// (kunci: tanggal+tipe+jumlah, dihitung per-jumlah-kemunculan) supaya
+// omzet/beban tidak dobel — kekhawatiran utama Owner. Baris di periode
+// tutup buku ikut dilewati. Impor terakhir bisa dibatalkan.
+let imporKas = { book: "kasUsaha", baru: [], duplikat: [], invalid: 0, terkunci: 0 };
+function parseCsvText(text) {
+  const rows = []; let row = [], field = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ',' || c === ';') { row.push(field); field = ""; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = "";
+      if (row.some(x => x.trim() !== "")) rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.some(x => x.trim() !== "")) rows.push(row);
+  return rows;
+}
+function parseJumlahImpor(v) {
+  let s = String(v || "").trim().replace(/[Rp\s]/gi, "");
+  s = s.replace(/[.,]\d{1,2}$/, "");      // buang desimal ,00 / .00
+  return Number(s.replace(/[^\d]/g, "")) || 0;
+}
+function kunciTxnImpor(t) { return `${t.tanggal}|${t.tipe}|${Math.round(t.jumlah)}`; }
+function bacaCsvImpor(text, book) {
+  const rows = parseCsvText(text);
+  if (!rows.length) return { book, baru: [], duplikat: [], invalid: 0, terkunci: 0 };
+  let kolom = { tanggal: 0, tipe: 1, jumlah: 2, kategori: 3, keterangan: 4, catatan: 5 };
+  let mulai = 0;
+  const head = rows[0].map(x => x.trim().toLowerCase());
+  if (head.includes("tanggal")) {
+    mulai = 1;
+    Object.keys(kolom).forEach(k => { const i = head.indexOf(k); if (i >= 0) kolom[k] = i; });
+  }
+  const hasil = { book, baru: [], duplikat: [], invalid: 0, terkunci: 0 };
+  const sudahAda = {};
+  state[book].transactions.forEach(t => {
+    const k = kunciTxnImpor(t); sudahAda[k] = (sudahAda[k] || 0) + 1;
+  });
+  for (let i = mulai; i < rows.length; i++) {
+    const r = rows[i];
+    const amb = k => (r[kolom[k]] || "").trim();
+    let tipe = amb("tipe");
+    tipe = /^(masuk|cr|kredit|\+)$/i.test(tipe) ? "Masuk" : /^(keluar|db|debit|-)$/i.test(tipe) ? "Keluar" : "";
+    const t = {
+      tanggal: amb("tanggal"), tipe, jumlah: parseJumlahImpor(amb("jumlah")),
+      kategori: amb("kategori") || (tipe === "Masuk" ? (book === "kasUsaha" ? "Pendapatan Lain-lain" : "Lainnya") : (book === "kasUsaha" ? "Biaya Lain-lain" : "Lainnya")),
+      keterangan: amb("keterangan") || "(impor e-statement)", catatan: amb("catatan")
+    };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.tanggal) || !t.tipe || !(t.jumlah > 0)) { hasil.invalid++; continue; }
+    if (book === "kasUsaha" && state.periodeTerkunci && t.tanggal.slice(0, 7) <= state.periodeTerkunci) { hasil.terkunci++; continue; }
+    const k = kunciTxnImpor(t);
+    if (sudahAda[k] > 0) { sudahAda[k]--; hasil.duplikat.push(t); }
+    else hasil.baru.push(t);
+  }
+  return hasil;
+}
+function renderImporPreview() {
+  const force = document.getElementById("imp_forceDup").checked;
+  const nImpor = imporKas.baru.length + (force ? imporKas.duplikat.length : 0);
+  document.getElementById("imp_ringkas").innerHTML =
+    `Baru: <strong>${imporKas.baru.length}</strong> · Duplikat (sudah ada di kas): <strong>${imporKas.duplikat.length}</strong>` +
+    ` · Tidak valid: ${imporKas.invalid} · Periode terkunci: ${imporKas.terkunci}`;
+  const tb = document.querySelector("#imp_previewTable tbody");
+  const barisHtml = (t, status, cls) => `<tr>
+    <td>${escapeHtml(t.tanggal)}</td><td>${t.tipe}</td><td class="num">${rupiah(t.jumlah)}</td>
+    <td>${escapeHtml(t.kategori)}</td><td>${escapeHtml(t.keterangan.slice(0, 70))}</td>
+    <td><span class="badge ${cls}">${status}</span></td></tr>`;
+  tb.innerHTML =
+    imporKas.baru.map(t => barisHtml(t, "BARU", "badge-lunas")).join("") +
+    imporKas.duplikat.map(t => barisHtml(t, force ? "DIIMPOR JUGA" : "duplikat — dilewati", "badge-pending")).join("");
+  const btn = document.getElementById("imp_submitBtn");
+  btn.disabled = nImpor === 0;
+  btn.textContent = nImpor > 0 ? `Impor ${nImpor} transaksi` : "Impor";
+  document.getElementById("imp_undoBtn").style.display =
+    state._imporTerakhir && state._imporTerakhir.book === imporKas.book && (state._imporTerakhir.ids || []).length ? "" : "none";
+}
+document.querySelectorAll("[data-impor-kas]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    imporKas = { book: btn.dataset.imporKas, baru: [], duplikat: [], invalid: 0, terkunci: 0 };
+    document.getElementById("imporKasTitle").textContent =
+      `Impor e-Statement — ${btn.dataset.imporKas === "kasUsaha" ? "Kas Perusahaan" : "Kas Pribadi"}`;
+    document.getElementById("imp_file").value = "";
+    document.getElementById("imp_forceDup").checked = false;
+    renderImporPreview();
+    document.getElementById("imporKasModal").classList.add("open");
+  });
+});
+document.getElementById("imp_file").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { imporKas = bacaCsvImpor(String(rd.result || ""), imporKas.book); renderImporPreview(); };
+  rd.readAsText(f);
+});
+document.getElementById("imp_forceDup").addEventListener("change", renderImporPreview);
+document.getElementById("imp_submitBtn").addEventListener("click", () => {
+  const force = document.getElementById("imp_forceDup").checked;
+  const daftar = imporKas.baru.concat(force ? imporKas.duplikat : []);
+  if (!daftar.length) return;
+  if (!confirm(`Impor ${daftar.length} transaksi ke ${imporKas.book === "kasUsaha" ? "Kas Perusahaan" : "Kas Pribadi"}?\n(Duplikat yang dilewati: ${force ? 0 : imporKas.duplikat.length})`)) return;
+  const book = imporKas.book;
+  const ids = [];
+  daftar.forEach(r => {
+    const txn = {
+      id: uid(), tipe: r.tipe, status: "lunas", tanggal: r.tanggal, jumlah: r.jumlah,
+      keterangan: r.keterangan, kategori: r.kategori, extra: "",
+      catatan: (r.catatan ? r.catatan + " · " : "") + "impor e-statement"
+    };
+    if (book === "kasUsaha") txn.proyekId = "";
+    state[book].transactions.push(txn);
+    ids.push(txn.id);
+    mirrorKasTxnUpsert(book, txn, null);
+  });
+  state._imporTerakhir = { book, ids, waktu: hariIniIso() };
+  saveState();
+  renderAll();
+  closeModals();
+  alert(`${ids.length} transaksi berhasil diimpor.\nDuplikat yang dilewati: ${force ? 0 : imporKas.duplikat.length}.\n\nKalau ternyata keliru, buka lagi Impor e-Statement lalu klik "Batalkan impor terakhir".`);
+});
+document.getElementById("imp_undoBtn").addEventListener("click", () => {
+  const info = state._imporTerakhir;
+  if (!info || !(info.ids || []).length) { alert("Tidak ada impor yang bisa dibatalkan."); return; }
+  const set = new Set(info.ids);
+  const kena = state[info.book].transactions.filter(t => set.has(t.id));
+  if (!kena.length) { state._imporTerakhir = null; renderImporPreview(); alert("Transaksi impor terakhir sudah tidak ada."); return; }
+  if (info.book === "kasUsaha" && kena.some(t => guardPeriodeTerkunci(t.tanggal))) return;
+  if (!confirm(`Hapus ${kena.length} transaksi hasil impor terakhir (${info.waktu}) dari ${info.book === "kasUsaha" ? "Kas Perusahaan" : "Kas Pribadi"}?`)) return;
+  state[info.book].transactions = state[info.book].transactions.filter(t => !set.has(t.id));
+  kena.forEach(t => mirrorKasTxnDelete(info.book, t.id, t));
+  state._imporTerakhir = null;
+  saveState();
+  renderAll();
+  renderImporPreview();
+  alert(`${kena.length} transaksi impor dibatalkan.`);
+});
+
 // ===== Cetak Kas Perusahaan / Kas Pribadi =====
 function buildKasPrintHtml(book) {
   const cfg = bookConfig[book];

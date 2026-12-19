@@ -1341,6 +1341,7 @@
             <option value="menunggu_persetujuan">Menunggu Persetujuan</option>
           </select>
           <button class="btn-ghost" id="ku_exportCsv">⬇ Export CSV</button>
+          <button class="btn-ghost" data-impor-kas="kasUsaha">📥 Impor e-Statement</button>
           <button class="btn-ghost" id="ku_printBtn">🖨️ Cetak</button>
         </div>
         <div class="table-wrap">
@@ -1481,6 +1482,7 @@
             <option value="Keluar">Keluar</option>
           </select>
           <button class="btn-ghost" id="kp_exportCsv">⬇ Export CSV</button>
+          <button class="btn-ghost" data-impor-kas="kasPribadi">📥 Impor e-Statement</button>
           <button class="btn-ghost" id="kp_printBtn">🖨️ Cetak</button>
         </div>
         <div class="table-wrap">
@@ -3300,6 +3302,38 @@
     </section>
 
   </main>
+</div>
+
+<!-- Modal: impor e-statement (CSV) -->
+<div class="modal-backdrop" id="imporKasModal">
+  <div class="modal" style="max-width:720px;">
+    <div class="modal-head">
+      <h3 id="imporKasTitle">Impor e-Statement (CSV)</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted" style="font-size:12px; margin-top:0;">
+        Format CSV: kolom <strong>tanggal</strong> (YYYY-MM-DD), <strong>tipe</strong> (Masuk/Keluar), <strong>jumlah</strong>,
+        <strong>kategori</strong>, <strong>keterangan</strong>, <strong>catatan</strong> (opsional).
+        Transaksi yang <em>sudah ada</em> (tanggal + tipe + jumlah sama) otomatis dilewati supaya tidak dobel.
+      </p>
+      <div class="field"><label>File CSV</label><input type="file" id="imp_file" accept=".csv,text/csv"></div>
+      <label style="font-size:12.5px; display:flex; gap:6px; align-items:center; margin:6px 0;">
+        <input type="checkbox" id="imp_forceDup"> Impor juga yang terdeteksi duplikat (hati-hati — bisa dobel)
+      </label>
+      <div id="imp_ringkas" class="muted" style="font-size:12.5px; margin:8px 0;"></div>
+      <div class="table-wrap" style="max-height:300px; overflow:auto;">
+        <table class="tbl" id="imp_previewTable">
+          <thead><tr><th>Tanggal</th><th>Tipe</th><th class="num">Jumlah</th><th>Kategori</th><th>Keterangan</th><th>Status</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="form-actions" style="margin-top:10px;">
+        <button type="button" class="btn-ghost" id="imp_undoBtn">↩️ Batalkan impor terakhir</button>
+        <button type="button" class="btn-primary" id="imp_submitBtn" disabled>Impor</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- Modal: transaction -->
