@@ -323,13 +323,33 @@ document.addEventListener("click", e => {
   if (btn) openLampiran(btn.dataset.openLampiran);
 });
 
+// Supabase (PostgREST) memotong hasil select di batas "Max rows" proyek
+// (bawaan 1000 baris) TANPA error. Insiden 19/12: Kas Perusahaan sudah
+// >1.400 baris, sehingga tiap kali aplikasi dibuka ratusan transaksi tidak
+// ikut termuat (saldo & laporan berubah-ubah, hasil impor tampak hilang).
+// Ambil per halaman sampai halaman kosong -- tetap benar walau batas
+// server diatur lebih kecil dari SB_HALAMAN. Urutan "id" wajib supaya
+// halaman tidak saling tumpang-tindih/terlewat.
+const SB_HALAMAN = 1000;
+async function ambilSemuaBaris(buatQuery) {
+  const semua = [];
+  let dari = 0;
+  for (let i = 0; i < 500; i++) {
+    const { data, error } = await buatQuery().order("id", { ascending: true }).range(dari, dari + SB_HALAMAN - 1);
+    if (error) return { data: null, error };
+    if (!data || !data.length) return { data: semua, error: null };
+    semua.push(...data);
+    dari += data.length;
+  }
+  return { data: semua, error: null };
+}
 async function hydrateSensitiveFields(data) {
   if (!sb || !targetCompanyId) return data;
   try {
     const [kasRes, kpRes, gajiRes, saldoRes] = await Promise.all([
-      sb.from("kas_usaha_transaksi").select("*").eq("company_id", targetCompanyId),
-      sb.from("kas_pribadi_transaksi").select("*").eq("company_id", targetCompanyId),
-      sb.from("karyawan_gaji").select("*").eq("company_id", targetCompanyId),
+      ambilSemuaBaris(() => sb.from("kas_usaha_transaksi").select("*").eq("company_id", targetCompanyId)),
+      ambilSemuaBaris(() => sb.from("kas_pribadi_transaksi").select("*").eq("company_id", targetCompanyId)),
+      ambilSemuaBaris(() => sb.from("karyawan_gaji").select("*").eq("company_id", targetCompanyId)),
       sb.from("kas_saldo_awal").select("*").eq("company_id", targetCompanyId)
     ]);
     if (!kasRes.error) {
@@ -2146,22 +2166,22 @@ async function buildStateFromRelational(companyId) {
     utangRows = [], kasOpnameRows = [], asetTetapRows = [], laporanKerjaRows = [];
   try {
     const [klienRes, ahspRes, rabRes, penawaranRes, proyekRes, karyawanRes, stokRes, gudangRes, pemasokRes, alatRes, opnameRes, asetSewaRes, utangRes, kasOpnameRes, asetTetapRes, laporanKerjaRes] = await Promise.all([
-      sb.from("klien").select("*").eq("company_id", companyId),
-      sb.from("ahsp").select("*").eq("company_id", companyId),
-      sb.from("rab").select("*").eq("company_id", companyId),
-      sb.from("penawaran").select("*").eq("company_id", companyId),
-      sb.from("proyek").select("*").eq("company_id", companyId),
-      sb.from("karyawan").select("*").eq("company_id", companyId),
-      sb.from("stok_material").select("*").eq("company_id", companyId),
-      sb.from("gudang").select("*").eq("company_id", companyId),
-      sb.from("pemasok").select("*").eq("company_id", companyId),
-      sb.from("alat").select("*").eq("company_id", companyId),
-      sb.from("stok_opname").select("*").eq("company_id", companyId).order("tanggal", { ascending: false }),
-      sb.from("aset_sewa").select("*").eq("company_id", companyId),
-      sb.from("utang_usaha").select("*").eq("company_id", companyId),
-      sb.from("kas_opname").select("*").eq("company_id", companyId).order("tanggal", { ascending: false }),
-      sb.from("aset_tetap").select("*").eq("company_id", companyId),
-      sb.from("laporan_kerja").select("*").eq("company_id", companyId).order("tanggal", { ascending: false })
+      ambilSemuaBaris(() => sb.from("klien").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("ahsp").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("rab").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("penawaran").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("proyek").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("karyawan").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("stok_material").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("gudang").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("pemasok").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("alat").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("stok_opname").select("*").eq("company_id", companyId).order("tanggal", { ascending: false })),
+      ambilSemuaBaris(() => sb.from("aset_sewa").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("utang_usaha").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("kas_opname").select("*").eq("company_id", companyId).order("tanggal", { ascending: false })),
+      ambilSemuaBaris(() => sb.from("aset_tetap").select("*").eq("company_id", companyId)),
+      ambilSemuaBaris(() => sb.from("laporan_kerja").select("*").eq("company_id", companyId).order("tanggal", { ascending: false }))
     ]);
     klienRows = klienRes.error ? [] : (klienRes.data || []);
     ahspRows = ahspRes.error ? [] : (ahspRes.data || []);
