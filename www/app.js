@@ -18729,17 +18729,39 @@ function rapHitungHapus() {
   });
   return { kena, terkunci };
 }
+// Insiden 19/12: file CSV yang terpotong saat diunduh membuat wizard
+// menghapus semua pendapatan lama lalu hanya mengisi sebagian — laporan
+// jadi minus besar. Pengaman: jumlahkan nilai Masuk di dalam file
+// (baru + duplikat = seluruh isi file yang valid) untuk dibandingkan
+// dengan nilai Masuk yang akan dihapus.
+function rapTotalFileMasuk() {
+  let total = 0;
+  [rapFile.txn, rapFile.pajak].forEach(text => {
+    if (!text) return;
+    const h = bacaCsvImpor(text, "kasUsaha");
+    h.baru.concat(h.duplikat).forEach(t => { if (t.tipe === "Masuk") total += t.jumlah || 0; });
+  });
+  return total;
+}
+function rapMasukHapus(kena) {
+  return kena.filter(t => t.tipe === "Masuk").reduce((s, t) => s + (t.jumlah || 0), 0);
+}
 function rapRingkas() {
   const { kena, terkunci } = rapHitungHapus();
   const totalHapus = kena.reduce((s, t) => s + (t.jumlah || 0), 0);
   const nTxn = rapFile.txn ? parseCsvText(rapFile.txn).length - 1 : 0;
   const nPajak = rapFile.pajak ? parseCsvText(rapFile.pajak).length - 1 : 0;
+  const masukFile = rapTotalFileMasuk();
+  const masukHapus = rapMasukHapus(kena);
+  const peringatan = (rapFile.txn && masukFile < masukHapus)
+    ? `<br><span style="color:#c0392b"><strong>⚠️ Pemasukan di file (${rupiah(masukFile)}) LEBIH KECIL dari pemasukan lama yang akan dihapus (${rupiah(masukHapus)}) — kemungkinan file terpotong saat diunduh. Unduh ulang file yang utuh; tombol Jalankan akan menahan proses ini.</strong></span>`
+    : "";
   document.getElementById("rap_ringkas").innerHTML =
     `Akan dihapus: <strong>${kena.length}</strong> catatan lama (total ${rupiah(totalHapus)})` +
     (terkunci.length ? ` — ${terkunci.length} dilewati (periode terkunci)` : "") +
     `.<br>Akan diimpor: <strong>${Math.max(0, nTxn)}</strong> transaksi bank` +
     (nPajak > 0 ? ` + <strong>${nPajak}</strong> setoran pajak` : "") +
-    ` (duplikat otomatis dilewati). Cadangan CSV terunduh otomatis sebelum penghapusan.`;
+    ` (duplikat otomatis dilewati). Cadangan CSV terunduh otomatis sebelum penghapusan.` + peringatan;
   document.getElementById("rap_runBtn").disabled = !rapFile.txn;
 }
 document.getElementById("ku_rapikanBtn").addEventListener("click", () => {
@@ -18768,6 +18790,22 @@ document.getElementById("rap_runBtn").addEventListener("click", () => {
   const pinjBank = document.getElementById("rap_pinjBank").value.trim();
   const pinjPokok = parseNumberInput(document.getElementById("rap_pinjPokok").value);
   if (pinjBank && !(pinjPokok > 0)) { alert("Isi Sisa Pokok pinjaman (lebih dari 0), atau kosongkan nama bank bila tidak ingin mencatat pinjaman."); return; }
+  // Pengaman file terpotong (insiden 19/12): penghapusan pemasukan lama hanya
+  // boleh jalan bila file pengganti memuat pemasukan minimal sebesar itu.
+  const masukFile = rapTotalFileMasuk();
+  const masukHapus = rapMasukHapus(kena);
+  if (masukFile < masukHapus) {
+    const jawab = prompt(
+      `⚠️ DITAHAN — kemungkinan file CSV terpotong saat diunduh!\n\n` +
+      `Pemasukan di dalam file: ${rupiah(masukFile)}\n` +
+      `Pemasukan lama yang akan DIHAPUS: ${rupiah(masukHapus)}\n\n` +
+      `File yang utuh seharusnya memuat pemasukan minimal sebesar yang dihapus. ` +
+      `Kalau dipaksakan, laporan keuangan akan minus (seperti kejadian 19/12).\n\n` +
+      `Unduh ulang file yang utuh lalu coba lagi, atau hilangkan centang ` +
+      `"Hapus pemasukan..." bila memang tidak ingin menghapus.\n\n` +
+      `Kalau Anda BENAR-BENAR yakin file ini sudah lengkap, ketik: LANJUT`);
+    if ((jawab || "").trim().toUpperCase() !== "LANJUT") return;
+  }
   if (!confirm(`Jalankan Rapikan Otomatis?\n\n1. Hapus ${kena.length} catatan lama (total ${rupiah(totalHapus)})${terkunci.length ? ` — ${terkunci.length} dilewati karena periode terkunci` : ""} (cadangan CSV terunduh dulu)\n2. Impor data e-statement${rapFile.pajak ? " + setoran pajak" : ""} (duplikat dilewati)\n3. Tandai invoice "Dibayar" anti-dobel${pinjBank ? `\n4. Catat pinjaman ${pinjBank} sisa ${rupiah(pinjPokok)}` : ""}\n\nLanjutkan?`)) return;
   // 1. Cadangan dulu, baru hapus.
   if (kena.length) {
