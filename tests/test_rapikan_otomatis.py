@@ -16,9 +16,13 @@ from playwright.sync_api import sync_playwright
 CSV_TXN = """tanggal,tipe,jumlah,kategori,keterangan,catatan
 2026-03-10,Masuk,110004244,Pendapatan Jasa,TERMIN 1 KLA TEKNOLOGI INDO,BCA Giro CV
 2026-04-12,Masuk,20000000,Pendapatan Jasa,NUSANTARA SAKTI BYR RENOV,Mandiri
+2026-07-01,Masuk,50000000,Pendapatan Jasa,TERMIN TAMBAHAN NSC,Mandiri
 2026-04-20,Keluar,30000,Biaya Lain-lain,BIAYA ADM,BCA Giro CV
 2026-09-15,Keluar,5500000,Biaya Bahan,duplikat biaya bahan yg masih ada,uji-dup
 """
+# Total Masuk file (180.004.244) sengaja >= Masuk lama yang dihapus
+# (173.735.843) supaya tidak tertahan pengaman file terpotong
+# (diuji terpisah di test_rapikan_pengaman.py).
 
 CSV_PAJAK = """tanggal,tipe,jumlah,kategori,keterangan,catatan,pajak_masa
 2026-04-30,Keluar,1533167,Pajak PPh Final,Setor pajak via MPN billing,Mandiri,2026-03
@@ -37,6 +41,11 @@ with sync_playwright() as p:
     page.evaluate("""
       () => {
         state.periodeTerkunci = '2026-01';
+        // Buang pendapatan demo bawaan: pengaman file terpotong membandingkan
+        // Masuk di file vs SEMUA Masuk-lunas-Pendapatan yang akan dihapus,
+        // jadi hanya seed tes yang boleh ikut hitungan.
+        state.kasUsaha.transactions = state.kasUsaha.transactions.filter(
+          t => !(t.tipe === 'Masuk' && (t.kategori || '').startsWith('Pendapatan')));
         state.kasUsaha.transactions.push(
           { id: 'rap-lama1', tipe: 'Masuk', status: 'lunas', tanggal: '2026-06-19',
             jumlah: 72731599, kategori: 'Pendapatan Jasa', keterangan: 'termin 1 manual lama' },
@@ -89,14 +98,14 @@ with sync_playwright() as p:
     assert "rap-kunci" in ids, "pendapatan di periode tutup buku TIDAK boleh terhapus"
     print("Skenario 1+5 (hapus selektif; pending/biaya/periode terkunci selamat) OK")
 
-    # 2. Impor: 4 baris txn (1 duplikat biaya bahan dilewati -> 3) + 2 pajak = 5 baru
+    # 2. Impor: 5 baris txn (1 duplikat biaya bahan dilewati -> 4) + 2 pajak = 6 baru
     impor = page.evaluate("state.kasUsaha.transactions.filter(t => (t.catatan||'').includes('impor e-statement'))")
-    assert len(impor) == 5, f"harus 5 baris baru terimpor (dup dilewati): {len(impor)}"
+    assert len(impor) == 6, f"harus 6 baris baru terimpor (dup dilewati): {len(impor)}"
     assert sum(1 for t in impor if t["jumlah"] == 5500000) == 0, "duplikat biaya bahan tidak boleh ikut"
     assert page.evaluate("pphFinalDisetorMasa('2026-03')") == 1533167
     assert page.evaluate("pphFinalDisetorMasa('2026-11')") == 809955
     assert page.evaluate("pphFinalDisetorMasa('2026-10')") == 0, "setoran lama masa 2026-10 harus hilang"
-    assert page.evaluate("(state._imporTerakhir||{}).ids.length") == 5, "undo impor harus tersedia"
+    assert page.evaluate("(state._imporTerakhir||{}).ids.length") == 6, "undo impor harus tersedia"
     print("Skenario 2 (impor 2 file sekaligus, dedup & pajak_masa jalan, undo tersedia) OK")
 
     # 3. Invoice ditandai
