@@ -1343,10 +1343,12 @@
           <button class="btn-ghost" id="ku_exportCsv">⬇ Export CSV</button>
           <button class="btn-ghost" data-impor-kas="kasUsaha">📥 Impor e-Statement</button>
           <button class="btn-ghost" id="ku_printBtn">🖨️ Cetak</button>
+          <button class="btn-ghost" id="ku_bulkDelBtn" style="display:none; color:#b91c1c; border-color:#fca5a5;">🗑️ Hapus Terpilih (<span id="ku_bulkDelCount">0</span>)</button>
         </div>
         <div class="table-wrap">
           <table class="tbl" id="ku_table">
             <thead><tr>
+              <th style="width:28px;"><input type="checkbox" id="ku_selAll" title="Pilih semua yang tampil (sesuai filter)"></th>
               <th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th>Klien/Proyek</th>
               <th>Tipe</th><th>Status</th><th class="num">Jumlah</th><th></th>
             </tr></thead>
@@ -1484,10 +1486,12 @@
           <button class="btn-ghost" id="kp_exportCsv">⬇ Export CSV</button>
           <button class="btn-ghost" data-impor-kas="kasPribadi">📥 Impor e-Statement</button>
           <button class="btn-ghost" id="kp_printBtn">🖨️ Cetak</button>
+          <button class="btn-ghost" id="kp_bulkDelBtn" style="display:none; color:#b91c1c; border-color:#fca5a5;">🗑️ Hapus Terpilih (<span id="kp_bulkDelCount">0</span>)</button>
         </div>
         <div class="table-wrap">
           <table class="tbl" id="kp_table">
             <thead><tr>
+              <th style="width:28px;"><input type="checkbox" id="kp_selAll" title="Pilih semua yang tampil (sesuai filter)"></th>
               <th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th>Sumber Dana</th>
               <th>Tipe</th><th class="num">Jumlah</th><th></th>
             </tr></thead>
