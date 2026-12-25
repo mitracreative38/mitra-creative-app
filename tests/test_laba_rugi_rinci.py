@@ -91,7 +91,7 @@ with sync_playwright() as p:
     # --- 3. mode tarif umum ---
     page.select_option("#lr_skemaPajak", "umum")
     page.wait_for_timeout(150)
-    assert page.evaluate("state.skemaPajakLr") == "umum"
+    assert page.evaluate("state.pengaturanPajak.skemaLr") == "umum"
     u = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'umum')")
     by = {b["label"]: b for b in u["baris"] if b["jenis"] == "item"}
     assert by["Beban PPh Final 0,5% (PP 55/2022)"]["positif"] == 1500000
