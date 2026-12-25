@@ -129,7 +129,7 @@ with sync_playwright() as p:
     print("Skenario 5 (setoran PPh pribadi tercatat di kolom pribadi) OK")
 
     # --- 6. bukti potong ---
-    saldo0 = page.evaluate("kasSummary('kasUsaha').saldo")
+    saldo0 = page.evaluate("kasSummary('kasUsaha').saldoAkhir")
     omzet0 = page.evaluate("computeRekapPphTahun('2026', 'cv').totalOmzet")
     setor0 = page.evaluate("computeRekapPphTahun('2026', 'cv').bulanList[2].disetor")
     page.click("#spt_buktiPotongBtn")
@@ -141,7 +141,7 @@ with sync_playwright() as p:
     page.fill("#bp_jumlah", "150000")
     page.click("#buktiPotongForm button[type=submit]")
     page.wait_for_timeout(200)
-    assert page.evaluate("kasSummary('kasUsaha').saldo") == saldo0, "saldo kas tidak berubah"
+    assert page.evaluate("kasSummary('kasUsaha').saldoAkhir") == saldo0, "saldo kas tidak berubah"
     assert page.evaluate("computeRekapPphTahun('2026', 'cv').totalOmzet") == omzet0 + 150000
     assert page.evaluate("computeRekapPphTahun('2026', 'cv').bulanList[2].disetor") == setor0 + 150000
     bp = page.evaluate("state.kasUsaha.transactions.filter(x => (x.catatan || '').startsWith('bukti-potong:'))")
@@ -166,6 +166,24 @@ with sync_playwright() as p:
     assert "biaya bersama dialokasikan" in page.evaluate("document.getElementById('printArea').textContent")
     page.select_option("#lr_cakupan", "gabungan")
     print("Skenario 7 (Laba Rugi cakupan CV/Pribadi, CV + Pribadi = gabungan) OK")
+
+    # --- 7b. refund ke klien = pengurang omzet (bukan biaya) ---
+    page.evaluate("() => { state.pengaturanPajak.aturanWp = []; }")
+    o0 = page.evaluate("computeRekapPphTahun('2026', 'pribadi')")
+    lr0 = page.evaluate("computeLabaRugi('2026-01-01', '2026-12-31')")
+    saldo0 = page.evaluate("kasSummary('kasUsaha').saldoAkhir")
+    page.evaluate("() => state.kasUsaha.transactions.push({ id: 'r1', tanggal: '2026-03-30', tipe: 'Keluar', kategori: KATEGORI_REFUND_KLIEN, jumlah: 12000000, status: 'lunas', keterangan: 'Refund DP partisi Godong ke Gadai Sakti', extra: 'Gadai Sakti', catatan: 'BCA pribadi - e-statement' })")
+    o1 = page.evaluate("computeRekapPphTahun('2026', 'pribadi')")
+    assert o1["totalOmzet"] == o0["totalOmzet"] - 12000000 and o1["bulanList"][2]["omzet"] == o0["bulanList"][2]["omzet"] - 12000000
+    assert o1["totalTerutang"] == o0["totalTerutang"] - 60000, (o0["totalTerutang"], o1["totalTerutang"])
+    lr1 = page.evaluate("computeLabaRugi('2026-01-01', '2026-12-31')")
+    assert lr1["pendapatan"] == lr0["pendapatan"] - 12000000 and lr1["beban"] == lr0["beban"], "refund mengurangi pendapatan, bukan beban"
+    assert page.evaluate("kasSummary('kasUsaha').saldoAkhir") == saldo0 - 12000000
+    rr = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'final', true, 'gabungan')")
+    assert any(b["label"].startswith("Dikurangi: refund") and b["komersial"] == -12000000 for b in rr["baris"])
+    assert rr["labaBasisKas"] == lr1["labaBersih"]
+    assert "Refund ke Klien (Pengurang Pendapatan)" not in page.evaluate("KATEGORI_BIAYA")
+    print("Skenario 7b (refund ke klien mengurangi omzet, PPh & pendapatan; bukan biaya) OK")
 
     # --- 8. cetak & CSV rekap pajak ---
     page.evaluate("() => { showSubtab('lk', 'pajak'); renderPajakSpt(); }")

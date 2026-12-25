@@ -2696,7 +2696,10 @@ function projectCalc(p) {
   // yang sudah punya catatan Kas (sumberInvoiceId) atau Kas Masuk proyek
   // dengan jumlah persis sama tidak dihitung lagi.
   const terminDariInvoice = invoiceDibayarDiluarKasProyek(p, txns);
-  const terminDiterima = sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "lunas") + terminDariInvoice;
+  // Refund DP/termin ke klien mengurangi termin yang sudah diterima.
+  const terminDiterima = sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "lunas") + terminDariInvoice -
+    txns.filter(t => t.tipe === "Keluar" && t.kategori === KATEGORI_REFUND_KLIEN && (t.status || "lunas") !== "menunggu_persetujuan")
+      .reduce((x, t) => x + Math.max(0, t.jumlah || 0), 0);
   const terminPiutang = sumTxns(txns, "Masuk", ["Pendapatan Jasa", "Pendapatan Lain-lain"], "pending");
 
   const anggaranBahan = p.biayaBahan || 0;
@@ -3171,7 +3174,7 @@ document.getElementById("kal_grid").addEventListener("click", e => {
 
 // ===== Gelombang 1 kontrol uang: Utang Usaha, Anggaran Biaya, Opname Kas =====
 const KATEGORI_BIAYA = KATEGORI_USAHA.filter(k => !k.startsWith("Pendapatan") &&
-  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET);
+  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET && k !== KATEGORI_REFUND_KLIEN);
 function utangDibayar(utangId, sampaiTanggal) {
   return state.kasUsaha.transactions
     .filter(t => t.sumberUtangId === utangId && (t.status || "lunas") !== "menunggu_persetujuan")
@@ -4671,7 +4674,7 @@ function computePemeriksaanIntegrasi() {
 
   // 12c. Kategori Kas Perusahaan di luar daftar baku: tidak terbaca benar
   // oleh Anggaran, Margin Proyek & ringkasan laporan.
-  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK,
+  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK, KATEGORI_REFUND_KLIEN,
     KATEGORI_PINJAMAN_BUNGA, "Pajak PPh Final", "Pengembalian Dana/Non-Pendapatan"]));
   const katAsing = state.kasUsaha.transactions.filter(t => t.kategori && !katBaku.has(t.kategori));
   if (katAsing.length) {
@@ -8497,8 +8500,12 @@ function computeLabaRugi(mulai, selesai) {
     // labaBersih jadi lebih besar dari yang seharusnya.
     byKategori[key].jumlah += t.tipe === "Keluar" ? Math.max(0, t.jumlah || 0) : (t.jumlah || 0);
   });
+  // Refund ke klien = pengurang pendapatan (bukan beban): tampil negatif di
+  // kelompok Pendapatan. Laba bersih tidak berubah.
   const rows = Object.entries(byKategori)
-    .map(([kategori, v]) => ({ kategori, kelompok: v.tipe === "Masuk" ? "Pendapatan" : "Beban", jumlah: v.jumlah }))
+    .map(([kategori, v]) => kategori === KATEGORI_REFUND_KLIEN && v.tipe === "Keluar"
+      ? { kategori, kelompok: "Pendapatan", jumlah: -v.jumlah }
+      : { kategori, kelompok: v.tipe === "Masuk" ? "Pendapatan" : "Beban", jumlah: v.jumlah })
     .sort((a, b) => (a.kelompok === b.kelompok ? b.jumlah - a.jumlah : (a.kelompok === "Pendapatan" ? -1 : 1)));
   const pendapatan = rows.filter(r => r.kelompok === "Pendapatan").reduce((s, r) => s + r.jumlah, 0);
   const beban = rows.filter(r => r.kelompok === "Beban").reduce((s, r) => s + r.jumlah, 0);
@@ -8576,27 +8583,28 @@ function omzetPphFinalPeriode(mulai, selesai) {
   const hasil = { omzet: 0, terutang: 0, omzetCv: 0, terutangCv: 0, omzetPribadi: 0, terutangPribadi: 0 };
   const perBulan = { cv: {}, pribadi: {} };
   const kumulatifAwalTahun = {};
-  state.kasUsaha.transactions.filter(isOmzetPajak).sort((a, b) => (a.tanggal || "").localeCompare(b.tanggal || "")).forEach(t => {
+  state.kasUsaha.transactions.filter(isTxnOmzet).sort((a, b) => (a.tanggal || "").localeCompare(b.tanggal || "")).forEach(t => {
     if (!t.tanggal || t.tanggal > selesai) return;
     const wp = wpPajakTxn(t);
     const thn = t.tanggal.slice(0, 4);
+    const v = nilaiOmzetPajak(t);
     if (wp === "pribadi") {
       const sebelum = kumulatifAwalTahun[thn] || 0;
-      kumulatifAwalTahun[thn] = sebelum + (t.jumlah || 0);
+      kumulatifAwalTahun[thn] = sebelum + v;
       if (t.tanggal < mulai) return;
-      const kena = Math.max(0, sebelum + (t.jumlah || 0) - PTKP_OMZET_PRIBADI) - Math.max(0, sebelum - PTKP_OMZET_PRIBADI);
+      const kena = Math.max(0, sebelum + v - PTKP_OMZET_PRIBADI) - Math.max(0, sebelum - PTKP_OMZET_PRIBADI);
       const m = t.tanggal.slice(0, 7);
       const rec = perBulan.pribadi[m] || (perBulan.pribadi[m] = { omzet: 0, kena: 0 });
-      rec.omzet += t.jumlah || 0; rec.kena += kena;
+      rec.omzet += v; rec.kena += kena;
       return;
     }
     if (t.tanggal < mulai) return;
     const m = t.tanggal.slice(0, 7);
     const rec = perBulan.cv[m] || (perBulan.cv[m] = { omzet: 0, kena: 0 });
-    rec.omzet += t.jumlah || 0; rec.kena += t.jumlah || 0;
+    rec.omzet += v; rec.kena += v;
   });
-  Object.values(perBulan.cv).forEach(r => { hasil.omzetCv += r.omzet; hasil.terutangCv += Math.round(r.kena * 0.5 / 100); });
-  Object.values(perBulan.pribadi).forEach(r => { hasil.omzetPribadi += r.omzet; hasil.terutangPribadi += Math.round(r.kena * 0.5 / 100); });
+  Object.values(perBulan.cv).forEach(r => { hasil.omzetCv += r.omzet; hasil.terutangCv += Math.round(Math.max(0, r.kena) * 0.5 / 100); });
+  Object.values(perBulan.pribadi).forEach(r => { hasil.omzetPribadi += r.omzet; hasil.terutangPribadi += Math.round(Math.max(0, r.kena) * 0.5 / 100); });
   hasil.omzet = hasil.omzetCv + hasil.omzetPribadi;
   hasil.terutang = hasil.terutangCv + hasil.terutangPribadi;
   return hasil;
@@ -8621,9 +8629,9 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
     !KATEGORI_NON_LABA_RUGI.has(t.kategori || ""));
   let porsi = 1;
   if (cakupan !== "gabungan") {
-    const omzetSemua = txns.filter(isOmzetPajak).reduce((s, t) => s + (t.jumlah || 0), 0);
-    const omzetIni = txns.filter(t => isOmzetPajak(t) && wpPajakTxn(t) === cakupan).reduce((s, t) => s + (t.jumlah || 0), 0);
-    porsi = omzetSemua > 0 ? omzetIni / omzetSemua : 0;
+    const omzetSemua = txns.filter(isTxnOmzet).reduce((s, t) => s + nilaiOmzetPajak(t), 0);
+    const omzetIni = txns.filter(t => isTxnOmzet(t) && wpPajakTxn(t) === cakupan).reduce((s, t) => s + nilaiOmzetPajak(t), 0);
+    porsi = omzetSemua > 0 ? Math.max(0, Math.min(1, omzetIni / omzetSemua)) : 0;
   }
   const masuk = {}, keluar = {};
   let penyesuaian = 0;
@@ -8636,7 +8644,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
       return;
     }
     const j = Math.max(0, t.jumlah || 0);
-    if (k === KATEGORI_PAJAK_PPH_FINAL_LR) { if (milikCakupan) keluar[k] = (keluar[k] || 0) + j; return; }
+    if (k === KATEGORI_PAJAK_PPH_FINAL_LR || k === KATEGORI_REFUND_KLIEN) { if (milikCakupan) keluar[k] = (keluar[k] || 0) + j; return; }
     if (k === "Biaya Operasional" && (t.keterangan || "").toLowerCase().includes(LR_PENYESUAIAN_KATA)) { penyesuaian += j * porsi; return; }
     keluar[k] = (keluar[k] || 0) + j * porsi;
   });
@@ -8677,6 +8685,10 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   ["Pendapatan Jasa", "Pendapatan Sewa Aset", ...katMasukUsaha.filter(k => !["Pendapatan Jasa", "Pendapatan Sewa Aset"].includes(k)).sort()]
     .forEach(k => { if (masuk[k]) { line(LR_LABEL[k] || k, masuk[k]); grup("usaha"); } });
   if (!baris.some(b => b.grup === "usaha")) { line(LR_LABEL["Pendapatan Jasa"], 0); grup("usaha"); }
+  if (keluar[KATEGORI_REFUND_KLIEN]) {
+    line("Dikurangi: refund / pengembalian uang ke klien", -keluar[KATEGORI_REFUND_KLIEN], { catatan: "mengurangi peredaran bruto" });
+    grup("usaha");
+  }
   sub("Total Pendapatan Usaha", ["usaha"]);
   // --- Beban pokok ---
   head("BEBAN POKOK PENDAPATAN (biaya langsung proyek)");
@@ -8687,7 +8699,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   // --- Beban usaha ---
   head("BEBAN USAHA (operasional & administrasi)");
   const katUsahaLain = Object.keys(keluar).filter(k => !LR_BEBAN_POKOK.includes(k) &&
-    !["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", KATEGORI_PAJAK_PPH_FINAL_LR, KATEGORI_PINJAMAN_BUNGA].includes(k)).sort();
+    !["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", KATEGORI_PAJAK_PPH_FINAL_LR, KATEGORI_PINJAMAN_BUNGA, KATEGORI_REFUND_KLIEN].includes(k)).sort();
   ["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", ...katUsahaLain].forEach(k => {
     if (keluar[k]) { line(LR_LABEL[k] || k, -keluar[k]); grup("bebanUsaha"); }
   });
@@ -9242,6 +9254,7 @@ function simpanPengaturanPajak() {
 function sumberWpPajakTxn(t) {
   if (t.wpPajak === "cv" || t.wpPajak === "pribadi") return { wp: t.wpPajak, sebab: "dipilih di transaksi" };
   if (t.kategori === "Pajak PPh Final") {
+    // (refund ke klien mengikuti aturan klien/rekening seperti pendapatan)
     return /pribadi/i.test(`${t.keterangan || ""}`) ? { wp: "pribadi", sebab: "setoran pribadi" } : { wp: "cv", sebab: "setoran PPh (bawaan CV)" };
   }
   const teks = `${t.keterangan || ""} ${t.extra || ""} ${t.catatan || ""}`.toLowerCase();
@@ -9256,11 +9269,22 @@ function wpPajakTxn(t) { return sumberWpPajakTxn(t).wp; }
 function isOmzetPajak(t) {
   return t.tipe === "Masuk" && (t.status || "lunas") === "lunas" && (t.kategori || "").startsWith("Pendapatan");
 }
+function isRefundKlien(t) {
+  return t.tipe === "Keluar" && t.kategori === KATEGORI_REFUND_KLIEN && (t.status || "lunas") !== "menunggu_persetujuan";
+}
+// Nilai sebuah transaksi terhadap omzet (peredaran bruto): pendapatan +,
+// refund ke klien -, lainnya 0.
+function nilaiOmzetPajak(t) {
+  if (isOmzetPajak(t)) return t.jumlah || 0;
+  if (isRefundKlien(t)) return -Math.max(0, t.jumlah || 0);
+  return 0;
+}
+function isTxnOmzet(t) { return isOmzetPajak(t) || isRefundKlien(t); }
 // wp: "cv" | "pribadi" | undefined (= gabungan keduanya)
 function omzetDiterimaBulan(masa, wp) {
   return state.kasUsaha.transactions
-    .filter(t => isOmzetPajak(t) && (t.tanggal || "").startsWith(masa) && (!wp || wpPajakTxn(t) === wp))
-    .reduce((s, t) => s + (t.jumlah || 0), 0);
+    .filter(t => isTxnOmzet(t) && (t.tanggal || "").startsWith(masa) && (!wp || wpPajakTxn(t) === wp))
+    .reduce((s, t) => s + nilaiOmzetPajak(t), 0);
 }
 // Masa pajak sebuah setoran: penanda pajakMasa bila ada; setoran lama /
 // hasil impor e-statement tanpa penanda dianggap untuk BULAN SEBELUM
@@ -9287,8 +9311,8 @@ function computeRekapPphTahun(tahun, wp) {
   for (let m = 1; m <= 12; m++) {
     const masa = `${tahun}-${String(m).padStart(2, "0")}`;
     const omzet = omzetDiterimaBulan(masa, wp);
-    let kenaPajak = omzet;
-    if (wp === "pribadi") kenaPajak = Math.max(0, kumulatif + omzet - PTKP_OMZET_PRIBADI) - Math.max(0, kumulatif - PTKP_OMZET_PRIBADI);
+    let kenaPajak = Math.max(0, omzet);
+    if (wp === "pribadi") kenaPajak = Math.max(0, Math.max(0, kumulatif + omzet - PTKP_OMZET_PRIBADI) - Math.max(0, kumulatif - PTKP_OMZET_PRIBADI));
     kumulatif += omzet;
     bulanList.push({ masa, omzet, kumulatif, kenaPajak, terutang: Math.round(kenaPajak * 0.5 / 100), disetor: pphFinalDisetorMasa(masa, wp) });
   }
@@ -9325,8 +9349,8 @@ function statusSetorPphHtml(b, bulanIni) {
 function renderPembagianOmzetPajak(tahun) {
   const rows = document.getElementById("spt_pembagianRows");
   if (!rows) return;
-  const omzetThn = state.kasUsaha.transactions.filter(t => isOmzetPajak(t) && (t.tanggal || "").startsWith(String(tahun)));
-  const tot = wp => omzetThn.filter(t => wpPajakTxn(t) === wp).reduce((x, t) => x + (t.jumlah || 0), 0);
+  const omzetThn = state.kasUsaha.transactions.filter(t => isTxnOmzet(t) && (t.tanggal || "").startsWith(String(tahun)));
+  const tot = wp => omzetThn.filter(t => wpPajakTxn(t) === wp).reduce((x, t) => x + nilaiOmzetPajak(t), 0);
   const cv = tot("cv"), pribadi = tot("pribadi");
   rows.innerHTML = `
     <div class="summary-row"><span>Omzet CV ${tahun} → SPT Tahunan Badan (1771)</span><strong>${rupiah(cv)}</strong></div>
@@ -9334,7 +9358,7 @@ function renderPembagianOmzetPajak(tahun) {
     <div class="summary-row total"><span>Total omzet usaha ${tahun}</span><strong>${rupiah(cv + pribadi)}</strong></div>`;
   const aturan = aturanWpPajak();
   document.querySelector("#spt_aturanTable tbody").innerHTML = aturan.length ? aturan.map((a, i) => {
-    const kena = omzetThn.filter(t => sumberWpPajakTxn(t).sebab === `aturan "${a.kata.trim()}"`).reduce((x, t) => x + (t.jumlah || 0), 0);
+    const kena = omzetThn.filter(t => sumberWpPajakTxn(t).sebab === `aturan "${a.kata.trim()}"`).reduce((x, t) => x + nilaiOmzetPajak(t), 0);
     return `<tr><td><strong>${escapeHtml(a.kata)}</strong></td><td>${WP_PAJAK_LABEL[a.wp === "pribadi" ? "pribadi" : "cv"]}</td><td class="num">${rupiah(kena)}</td>
       <td style="white-space:nowrap;">${i > 0 ? `<button class="icon-btn" data-aturan-naik="${i}" title="Naikkan prioritas">⬆️</button>` : ""}<button class="icon-btn" data-aturan-hapus="${i}" title="Hapus aturan">🗑️</button></td></tr>`;
   }).join("") : '<tr class="empty-row"><td colspan="4">Belum ada aturan — pembagian memakai rekening penerima (Giro CV → CV, rekening pribadi → Pribadi).</td></tr>';
@@ -9347,14 +9371,14 @@ function renderRincianOmzetPajak(tahun) {
   const filter = document.getElementById("spt_rincianFilter").value;
   const cari = document.getElementById("spt_rincianCari").value.trim().toLowerCase();
   const daftar = state.kasUsaha.transactions
-    .filter(t => isOmzetPajak(t) && (t.tanggal || "").startsWith(String(tahun)))
+    .filter(t => isTxnOmzet(t) && (t.tanggal || "").startsWith(String(tahun)))
     .map(t => ({ t, s: sumberWpPajakTxn(t) }))
     .filter(x => (!filter || x.s.wp === filter) && (!cari || `${x.t.keterangan || ""} ${x.t.extra || ""} ${x.t.catatan || ""}`.toLowerCase().includes(cari)))
     .sort((a, b) => (b.t.tanggal || "").localeCompare(a.t.tanggal || ""));
   tbody.innerHTML = daftar.length ? daftar.map(({ t, s }) => `<tr>
     <td style="white-space:nowrap;">${formatTanggal(t.tanggal)}</td>
     <td style="font-size:12px;">${escapeHtml((t.extra ? t.extra + " — " : "") + (t.keterangan || "")).slice(0, 160)}</td>
-    <td class="num">${rupiah(t.jumlah || 0)}</td>
+    <td class="num ${nilaiOmzetPajak(t) < 0 ? "bad" : ""}">${rupiahLr(nilaiOmzetPajak(t))}</td>
     <td><select data-wp-txn="${t.id}" style="min-width:150px;">
       <option value=""${!t.wpPajak ? " selected" : ""}>Otomatis → ${s.wp === "pribadi" ? "Pribadi" : "CV"}</option>
       <option value="cv"${t.wpPajak === "cv" ? " selected" : ""}>CV</option>
