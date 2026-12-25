@@ -530,30 +530,24 @@
           <div class="form-grid">
             <div class="field"><label>Periode Mulai</label><input type="date" id="lr_mulai"></div>
             <div class="field"><label>Periode Selesai</label><input type="date" id="lr_selesai"></div>
+            <div class="field"><label>Perlakuan Pajak (kolom Fiskal)</label>
+              <select id="lr_skemaPajak">
+                <option value="final">PPh Final UMKM 0,5% (PP 55/2022)</option>
+                <option value="umum">Tarif umum PPh Badan (Pasal 17 &amp; 31E)</option>
+              </select>
+            </div>
           </div>
-          <div class="settings-actions">
+          <div class="settings-actions" style="flex-wrap:wrap; gap:6px;">
+            <span class="muted" style="font-size:12px; align-self:center;">Periode cepat:</span>
+            <button type="button" class="btn-ghost" data-lr-periode="bulanIni">Bulan ini</button>
+            <button type="button" class="btn-ghost" data-lr-periode="bulanLalu">Bulan lalu</button>
+            <button type="button" class="btn-ghost" data-lr-periode="tahunIni">Tahun ini</button>
+            <button type="button" class="btn-ghost" data-lr-periode="tahunLalu">Tahun lalu</button>
+            <span style="flex:1;"></span>
             <button class="btn-ghost" id="lr_exportCsv">⬇️ Export CSV</button>
           </div>
         </div>
 
-        <div class="panel">
-          <h3>Rekap Pajak (PPN &amp; PPh Final)</h3>
-          <p class="muted" style="font-size:12px;">Estimasi dari dokumen Penawaran berstatus "Disetujui" pada periode terpilih — cocokkan dengan faktur/bukti potong asli sebelum setor &amp; lapor.</p>
-          <div class="form-grid">
-            <div class="field"><label>Dari</label><input type="date" id="pjk_mulai"></div>
-            <div class="field"><label>Sampai</label><input type="date" id="pjk_selesai"></div>
-            <div class="field" style="justify-content:flex-end; display:flex; gap:8px;">
-              <button type="button" class="btn-primary" id="pjk_hitungBtn">Hitung</button>
-              <button type="button" class="btn-ghost" id="pjk_exportCsv">⬇️ Export CSV</button>
-            </div>
-          </div>
-          <div class="table-wrap" style="margin-top:10px;">
-            <table class="tbl" id="pjk_table">
-              <thead><tr><th>Tanggal</th><th>Nomor</th><th>Klien</th><th class="num">DPP</th><th class="num">PPN</th><th class="num">PPh Final</th><th class="num">Total + Pajak</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
         <div class="stat-grid">
           <div class="stat-card">
             <div class="stat-label">Total Pendapatan</div>
@@ -564,10 +558,48 @@
             <div class="stat-value bad" id="lr_beban">Rp 0</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Laba Bersih</div>
+            <div class="stat-label">Laba Bersih (basis kas, sebelum penyusutan)</div>
             <div class="stat-value" id="lr_labaBersih">Rp 0</div>
           </div>
         </div>
+        <div class="panel">
+          <h3 id="lr_rinciJudul">Laporan Laba Rugi</h3>
+          <p class="muted" style="font-size:12px; margin:-4px 0 10px;">Disusun otomatis dari Kas Perusahaan, Aset Tetap &amp; Pinjaman Bank — selalu ikut update setiap ada transaksi. Kolom <strong>Komersial</strong> = laporan untuk bank/pemilik; kolom <strong>Koreksi Fiskal</strong> &amp; <strong>Fiskal</strong> = lampiran SPT Tahunan Badan (1771).</p>
+          <div class="table-wrap">
+            <table class="tbl" id="lr_rinciTable">
+              <thead>
+                <tr><th rowspan="2">Deskripsi</th><th rowspan="2" class="num">Komersial</th><th colspan="2" class="num" style="text-align:center;">Koreksi Fiskal</th><th rowspan="2" class="num">Fiskal</th></tr>
+                <tr><th class="num">Positif</th><th class="num">Negatif</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="lr_pajakInfo" class="summary-rows" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="panel">
+          <h3>Kesehatan Usaha — Kesiapan Pengajuan Pinjaman Bank</h3>
+          <p class="muted" style="font-size:12px; margin:-4px 0 10px;">Rasio yang biasa diperiksa analis kredit bank, dihitung dari Laba Rugi periode ini &amp; Neraca per tanggal akhir periode. Patokan adalah acuan umum perbankan, bukan keputusan bank.</p>
+          <div id="lr_kesehatanRingkas" style="margin-bottom:10px;"></div>
+          <div class="table-wrap">
+            <table class="tbl" id="lr_kesehatanTable">
+              <thead><tr><th>Rasio</th><th class="num">Nilai</th><th>Patokan Bank</th><th>Status</th><th>Arti</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3 id="lr_bulananJudul">Laba Rugi per Bulan</h3>
+          <p class="muted" style="font-size:12px; margin:-4px 0 10px;">Riwayat 12 bulan — bank biasanya meminta minimal 1 tahun laporan bulanan.</p>
+          <div class="table-wrap">
+            <table class="tbl" id="lr_bulananTable">
+              <thead><tr><th>Bulan</th><th class="num">Pendapatan Usaha</th><th class="num">Beban Pokok</th><th class="num">Laba Kotor</th><th class="num">Beban Usaha</th><th class="num">Lain-lain (bersih)</th><th class="num">Laba Bersih</th><th class="num">Margin</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="panel narrow">
           <h3>Informasi Non-Kas (Penyusutan)</h3>
           <div class="summary-rows">
@@ -594,6 +626,24 @@
             </table>
           </div>
           <p class="muted" style="font-size:12px; margin-top:8px;">Catatan: <strong>pencairan pinjaman bank</strong> dan <strong>angsuran pokok pinjaman</strong> sengaja TIDAK dihitung di Laba Rugi (bukan pendapatan/beban — lihat posisi pinjaman di Neraca &amp; panel Pinjaman Bank di Kas Perusahaan). Bunga pinjaman tetap dihitung sebagai beban.</p>
+        </div>
+        <div class="panel">
+          <h3>Rekap Pajak (PPN &amp; PPh Final)</h3>
+          <p class="muted" style="font-size:12px;">Estimasi dari dokumen Penawaran berstatus "Disetujui" (otomatis mengikuti periode Laba Rugi) — cocokkan dengan faktur/bukti potong asli sebelum setor &amp; lapor.</p>
+          <div class="form-grid">
+            <div class="field"><label>Dari</label><input type="date" id="pjk_mulai"></div>
+            <div class="field"><label>Sampai</label><input type="date" id="pjk_selesai"></div>
+            <div class="field" style="justify-content:flex-end; display:flex; gap:8px;">
+              <button type="button" class="btn-primary" id="pjk_hitungBtn">Hitung</button>
+              <button type="button" class="btn-ghost" id="pjk_exportCsv">⬇️ Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top:10px;">
+            <table class="tbl" id="pjk_table">
+              <thead><tr><th>Tanggal</th><th>Nomor</th><th>Klien</th><th class="num">DPP</th><th class="num">PPN</th><th class="num">PPh Final</th><th class="num">Total + Pajak</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </div>
 

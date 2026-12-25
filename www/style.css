@@ -591,3 +591,10 @@ body.printing-quote #printArea {
 .kal-event.kal-merah { background: color-mix(in srgb, var(--critical, #c0392b) 15%, transparent); }
 .kal-more { font-size: 10.5px; color: var(--muted, #777); }
 @media (max-width: 700px) { .kal-day { min-height: 64px; } }
+
+/* Laporan Laba Rugi rinci, kesehatan usaha & per bulan: angka tidak terpotong */
+#lr_rinciTable td.num, #lr_rinciTable th.num,
+#lr_bulananTable td.num, #lr_bulananTable th.num,
+#lr_kesehatanTable td.num { white-space: nowrap; }
+#lr_rinciTable tr.lr-judul td { background: var(--bg-soft, #f3f4f6); }
+.lr-kesimpulan { font-size: 14px; font-weight: 700; }
