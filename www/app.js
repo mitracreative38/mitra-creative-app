@@ -2687,7 +2687,7 @@ function projectCalc(p) {
   const realisasiBahan = sumTxns(txns, "Keluar", ["Biaya Bahan"]) + bahanDariStok;
   const realisasiUpah = sumTxns(txns, "Keluar", ["Biaya Upah/Tenaga"]);
   const realisasiSubkon = sumTxns(txns, "Keluar", ["Biaya Subkontraktor"]);
-  const realisasiLain = sumTxns(txns, "Keluar", ["Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain"]);
+  const realisasiLain = sumTxns(txns, "Keluar", ["Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Perizinan & Sertifikasi", "Biaya Lain-lain"]);
   const totalBiaya = realisasiBahan + realisasiUpah + realisasiSubkon + realisasiLain;
 
   // Invoice "Dibayar" yang uangnya masuk lewat impor rekening bank (tanpa
@@ -6703,7 +6703,7 @@ document.getElementById("invf_fotoGrid").addEventListener("change", e => {
 // halaman proyek supaya tautan proyeknya tidak pernah lupa terisi (dulu
 // harus lewat halaman Kas Perusahaan dan sering lupa memilih proyek).
 // Tetap satu sumber data: transaksi Kas Perusahaan biasa.
-const BIAYA_LAIN_KATEGORI = ["Biaya Transport", "Biaya Operasional", "Biaya Alat", "Biaya Lain-lain"];
+const BIAYA_LAIN_KATEGORI = ["Biaya Transport", "Biaya Operasional", "Biaya Alat", "Biaya Perizinan & Sertifikasi", "Biaya Lain-lain"];
 // ----- Kaitkan transaksi biaya lama ke Proyek -----
 // Realisasi di Anggaran vs Realisasi HANYA menghitung transaksi Kas yang
 // proyekId-nya = proyek ini. Transaksi biaya yang diinput tanpa memilih
@@ -8547,6 +8547,7 @@ const LR_LABEL = {
   "Biaya Operasional": "Biaya operasional",
   "Biaya Transport": "Transport & bensin",
   "Biaya Lain-lain": "Biaya lain-lain",
+  "Biaya Perizinan & Sertifikasi": "Perizinan & sertifikasi usaha (SBU, SKK, NIB, dll.)",
   "Pajak PPh Final": "Beban PPh Final 0,5% (PP 55/2022)",
   "Pendapatan Lain-lain": "Pendapatan lain-lain",
   "Pengembalian Dana/Non-Pendapatan": "Pengembalian dana (bukan pendapatan)",
@@ -19013,7 +19014,7 @@ const KATEGORI_RINCIAN_REAL = {
   "Bahan": ["Biaya Bahan"],
   "Upah/Tenaga": ["Biaya Upah/Tenaga"],
   "Subkontraktor": ["Biaya Subkontraktor"],
-  "Lain-lain": ["Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain"]
+  "Lain-lain": ["Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Perizinan & Sertifikasi", "Biaya Lain-lain"]
 };
 function rrSumberTxn(t) {
   if (t.sumberBelanjaId) return { label: "🛒 Belanja Material (otomatis)", lepas: false };

@@ -187,6 +187,15 @@ with sync_playwright() as p:
     assert page.evaluate("document.getElementById('lr_setoranModal').textContent").replace(".", "").endswith("22000000")
     print("Skenario 9 (setoran modal owner: tidak masuk laba & omzet) OK")
 
+    # --- 10. biaya perizinan & sertifikasi (SKK/SBU) = beban usaha terpisah ---
+    page.evaluate("() => state.kasUsaha.transactions.push({ id: 'skk1', tanggal: '2026-10-25', tipe: 'Keluar', kategori: 'Biaya Perizinan & Sertifikasi', jumlah: 6900000, status: 'lunas', keterangan: 'SKK untuk SBU' })")
+    r10 = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'final')")
+    b10 = next(b for b in r10["baris"] if b["label"].startswith("Perizinan & sertifikasi"))
+    assert b10["komersial"] == -6900000 and b10["grup"] == "bebanUsaha"
+    assert "Biaya Perizinan & Sertifikasi" in page.evaluate("KATEGORI_BIAYA")
+    assert "Biaya Perizinan & Sertifikasi" in page.evaluate("BIAYA_LAIN_KATEGORI")
+    print("Skenario 10 (biaya perizinan & sertifikasi SKK/SBU di Beban Usaha) OK")
+
     assert not errors, errors
     browser.close()
     print("PASS test_laba_rugi_rinci")
