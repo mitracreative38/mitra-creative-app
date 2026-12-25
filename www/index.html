@@ -598,7 +598,14 @@
 
         <div class="panel">
           <h3 id="lr_bulananJudul">Laba Rugi per Bulan</h3>
-          <p class="muted" style="font-size:12px; margin:-4px 0 10px;">Riwayat 12 bulan — bank biasanya meminta minimal 1 tahun laporan bulanan.</p>
+          <p class="muted" style="font-size:12px; margin:-4px 0 6px;">Riwayat 12 bulan — bank biasanya meminta minimal 1 tahun laporan bulanan.</p>
+          <label style="display:flex; gap:8px; align-items:center; font-size:12.5px; margin-bottom:4px;">Cara hitung biaya per bulan:
+            <select id="lr_bulananMetode">
+              <option value="tanding">Ditandingkan dengan pendapatan proyek (disarankan)</option>
+              <option value="kas">Basis kas (tanggal uang keluar/diinput)</option>
+            </select>
+          </label>
+          <p class="muted" id="lr_bulananKet" style="font-size:11.5px; margin:0 0 10px;"></p>
           <div class="table-wrap">
             <table class="tbl" id="lr_bulananTable">
               <thead><tr><th>Bulan</th><th class="num">Pendapatan Usaha</th><th class="num">Beban Pokok</th><th class="num">Laba Kotor</th><th class="num">Beban Usaha</th><th class="num">Lain-lain (bersih)</th><th class="num">Laba Bersih</th><th class="num">Margin</th></tr></thead>

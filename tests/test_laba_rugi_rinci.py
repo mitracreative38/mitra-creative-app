@@ -196,6 +196,31 @@ with sync_playwright() as p:
     assert "Biaya Perizinan & Sertifikasi" in page.evaluate("BIAYA_LAIN_KATEGORI")
     print("Skenario 10 (biaya perizinan & sertifikasi SKK/SBU di Beban Usaha) OK")
 
+    # --- 11. laba rugi per bulan metode penandingan (biaya ikut pendapatan proyek) ---
+    page.evaluate("""() => {
+      const T = state.kasUsaha.transactions;
+      T.push({ id: 'tp1', tanggal: '2026-02-10', tipe: 'Masuk', kategori: 'Pendapatan Jasa', jumlah: 100000000, status: 'lunas', proyekId: 'PX', keterangan: 'termin PX' });
+      T.push({ id: 'tp2', tanggal: '2026-03-10', tipe: 'Masuk', kategori: 'Pendapatan Jasa', jumlah: 100000000, status: 'lunas', proyekId: 'PY', keterangan: 'termin PY' });
+      T.push({ id: 'tb1', tanggal: '2026-08-30', tipe: 'Keluar', kategori: 'Biaya Bahan', jumlah: 80000000, status: 'lunas', proyekId: 'PX', keterangan: 'material PX diinput belakangan' });
+      T.push({ id: 'tb2', tanggal: '2026-08-30', tipe: 'Keluar', kategori: 'Biaya Bahan', jumlah: 20000000, status: 'lunas', proyekId: 'PY', keterangan: 'material PY' });
+    }""")
+    kas11 = page.evaluate("labaRugiPerBulan('2026', 'final', 'gabungan', 'kas')")
+    tan11 = page.evaluate("labaRugiPerBulan('2026', 'final', 'gabungan', 'tanding')")
+    for kk in ["pendapatanUsaha", "labaBersih"]:
+        assert abs(sum(d[kk] for d in kas11) - sum(d[kk] for d in tan11)) <= 1, kk
+    assert abs(sum(d["bebanPokok"] + d["bebanUsaha"] for d in kas11) - sum(d["bebanPokok"] + d["bebanUsaha"] for d in tan11)) <= 1
+    # proyek PX (rasio biaya 80%) membuat Februari menanggung biaya pokok lebih besar dari Maret (PY 20%)
+    assert tan11[1]["bebanPokok"] > tan11[2]["bebanPokok"], (tan11[1]["bebanPokok"], tan11[2]["bebanPokok"])
+    assert tan11[7]["bebanPokok"] < kas11[7]["bebanPokok"], "Agustus tidak lagi menanggung semua material"
+    page.evaluate("() => renderLabaRugi()")
+    assert page.input_value("#lr_bulananMetode") == "tanding"
+    assert "ditandingkan" in page.evaluate("document.getElementById('lr_bulananKet').textContent").lower() or "pembayaran klien" in page.evaluate("document.getElementById('lr_bulananKet').textContent")
+    page.select_option("#lr_bulananMetode", "kas")
+    assert "Basis kas" in page.evaluate("document.getElementById('lr_bulananKet').textContent")
+    assert page.locator("#lr_bulananTable tbody tr").count() == 13
+    page.select_option("#lr_bulananMetode", "tanding")
+    print("Skenario 11 (laba rugi per bulan metode penandingan: total sama, biaya ikut proyek) OK")
+
     assert not errors, errors
     browser.close()
     print("PASS test_laba_rugi_rinci")
