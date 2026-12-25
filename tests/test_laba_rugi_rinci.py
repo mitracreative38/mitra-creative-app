@@ -174,6 +174,19 @@ with sync_playwright() as p:
     assert "EBITDA normal" in page.evaluate("document.getElementById('lr_kesehatanRingkas').textContent")
     print("Skenario 8 (beban luar biasa musibah: di Lain-lain, EBITDA dinormalisasi) OK")
 
+    # --- 9. setoran modal owner: bukan pendapatan, bukan omzet ---
+    lr9a = page.evaluate("computeLabaRugi('2026-01-01', '2026-12-31').labaBersih")
+    om9a = page.evaluate("omzetDiterimaBulan('2026-11')")
+    page.evaluate("() => state.kasUsaha.transactions.push({ id: 'sm1', tanggal: '2026-11-20', tipe: 'Masuk', kategori: KATEGORI_SETORAN_MODAL, jumlah: 22000000, status: 'lunas', keterangan: 'Uang keluarga masuk' })")
+    assert page.evaluate("computeLabaRugi('2026-01-01', '2026-12-31').labaBersih") == lr9a
+    assert page.evaluate("omzetDiterimaBulan('2026-11')") == om9a
+    r9 = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'final')")
+    assert not any("Setoran Modal" in b["label"] for b in r9["baris"])
+    assert "Setoran Modal Owner (Bukan Pendapatan)" not in page.evaluate("KATEGORI_BIAYA")
+    page.evaluate("() => renderLabaRugi()")
+    assert page.evaluate("document.getElementById('lr_setoranModal').textContent").replace(".", "").endswith("22000000")
+    print("Skenario 9 (setoran modal owner: tidak masuk laba & omzet) OK")
+
     assert not errors, errors
     browser.close()
     print("PASS test_laba_rugi_rinci")
