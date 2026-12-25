@@ -3174,7 +3174,7 @@ document.getElementById("kal_grid").addEventListener("click", e => {
 
 // ===== Gelombang 1 kontrol uang: Utang Usaha, Anggaran Biaya, Opname Kas =====
 const KATEGORI_BIAYA = KATEGORI_USAHA.filter(k => !k.startsWith("Pendapatan") &&
-  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET && k !== KATEGORI_REFUND_KLIEN);
+  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET && k !== KATEGORI_REFUND_KLIEN && k !== KATEGORI_BEBAN_LUAR_BIASA);
 function utangDibayar(utangId, sampaiTanggal) {
   return state.kasUsaha.transactions
     .filter(t => t.sumberUtangId === utangId && (t.status || "lunas") !== "menunggu_persetujuan")
@@ -4674,7 +4674,7 @@ function computePemeriksaanIntegrasi() {
 
   // 12c. Kategori Kas Perusahaan di luar daftar baku: tidak terbaca benar
   // oleh Anggaran, Margin Proyek & ringkasan laporan.
-  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK, KATEGORI_REFUND_KLIEN,
+  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA,
     KATEGORI_PINJAMAN_BUNGA, "Pajak PPh Final", "Pengembalian Dana/Non-Pendapatan"]));
   const katAsing = state.kasUsaha.transactions.filter(t => t.kategori && !katBaku.has(t.kategori));
   if (katAsing.length) {
@@ -8699,7 +8699,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   // --- Beban usaha ---
   head("BEBAN USAHA (operasional & administrasi)");
   const katUsahaLain = Object.keys(keluar).filter(k => !LR_BEBAN_POKOK.includes(k) &&
-    !["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", KATEGORI_PAJAK_PPH_FINAL_LR, KATEGORI_PINJAMAN_BUNGA, KATEGORI_REFUND_KLIEN].includes(k)).sort();
+    !["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", KATEGORI_PAJAK_PPH_FINAL_LR, KATEGORI_PINJAMAN_BUNGA, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA].includes(k)).sort();
   ["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", ...katUsahaLain].forEach(k => {
     if (keluar[k]) { line(LR_LABEL[k] || k, -keluar[k]); grup("bebanUsaha"); }
   });
@@ -8736,6 +8736,10 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
     grup("lain");
   });
   if (keluar[KATEGORI_PINJAMAN_BUNGA]) { line(LR_LABEL[KATEGORI_PINJAMAN_BUNGA], -keluar[KATEGORI_PINJAMAN_BUNGA]); grup("lain"); }
+  if (keluar[KATEGORI_BEBAN_LUAR_BIASA]) {
+    line("Beban luar biasa (musibah / kecelakaan)", -keluar[KATEGORI_BEBAN_LUAR_BIASA], { catatan: "kejadian sekali, bukan biaya rutin usaha" });
+    grup("lain");
+  }
   if (!baris.some(b => b.grup === "lain")) { line("Tidak ada", 0); grup("lain"); }
   sub("Total Pendapatan & Beban Lain-lain", ["lain"]);
   sub("LABA BERSIH", ["usaha", "pokok", "bebanUsaha", "lain"], "total");
@@ -8758,7 +8762,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   return {
     mulai, selesai, skema, cakupan, porsi, baris, pendapatanUsaha, bebanPokok, labaKotor, bebanUsaha, labaUsaha, lainBersih,
     labaBersih, labaBasisKas: labaBersih + penyusutan, penyusutan, penyusutanFiskal, labaFiskal,
-    bunga: keluar[KATEGORI_PINJAMAN_BUNGA] || 0, pphFinalDibayar: keluar[KATEGORI_PAJAK_PPH_FINAL_LR] || 0, penyesuaian,
+    bunga: keluar[KATEGORI_PINJAMAN_BUNGA] || 0, bebanLuarBiasa: keluar[KATEGORI_BEBAN_LUAR_BIASA] || 0, pphFinalDibayar: keluar[KATEGORI_PAJAK_PPH_FINAL_LR] || 0, penyesuaian,
     omzetPphFinal: omzetCakupan, pphFinalTerutang: pphCakupan, pphRinci: pph,
     labaFiskalUmum, pphUmumEstimasi: estimasiPphBadanUmum(labaFiskalUmum, omzetCakupan * 365 / hari), hari
   };
@@ -8769,6 +8773,9 @@ function computeKesehatanUsaha(mulai, selesai, skema) {
   const nr = computeNeraca(selesai);
   const angsuranPokok = totalKasKeluarKategori(KATEGORI_PINJAMAN_POKOK, mulai, selesai);
   const ebitda = r.labaBersih + r.bunga + r.pphFinalDibayar + r.penyusutan;
+  // EBITDA dinormalisasi: tanpa beban luar biasa (musibah sekali terjadi) --
+  // angka yang biasa dipakai analis kredit untuk menilai kemampuan normal usaha.
+  const ebitdaNormal = ebitda + (r.bebanLuarBiasa || 0);
   const debtService = angsuranPokok + r.bunga;
   const asetLancar = nr.saldoKas + nr.piutangUsaha + nr.nilaiStok + nr.piutangKaryawan;
   const pinjamanAktif = (state.pinjamanBank || []).filter(p => pinjamanSisa(p, selesai) > 0 && (p.tanggal || "") <= selesai);
@@ -8804,7 +8811,7 @@ function computeKesehatanUsaha(mulai, selesai, skema) {
   });
   const lemah = rasio.filter(x => x.status === "lemah").length;
   const cukup = rasio.filter(x => x.status === "cukup").length;
-  return { r, nr, rasio, ebitda, ebitdaBulanan, debtService, angsuranPokok, asetLancar, kewajibanLancar, cicilanBulanan, kapasitasCicilan, lemah, cukup,
+  return { r, nr, rasio, ebitda, ebitdaNormal, bebanLuarBiasa: r.bebanLuarBiasa || 0, ebitdaBulanan, debtService, angsuranPokok, asetLancar, kewajibanLancar, cicilanBulanan, kapasitasCicilan, lemah, cukup,
     kesimpulan: lemah === 0 && cukup <= 2 ? "baik" : lemah <= 2 ? "cukup" : "lemah" };
 }
 function formatRasio(x) {
@@ -8994,6 +9001,7 @@ function renderKesehatanUsaha(mulai, selesai, skema) {
     <div class="summary-rows">
       <div class="summary-row"><span>Kesimpulan</span><strong class="lr-kesimpulan">${teks}</strong></div>
       <div class="summary-row"><span>EBITDA periode ini (laba sebelum bunga, pajak &amp; penyusutan)</span><strong>${rupiahLr(Math.round(k.ebitda))}</strong></div>
+      ${k.bebanLuarBiasa ? `<div class="summary-row"><span>EBITDA normal (tanpa beban luar biasa/musibah ${rupiah(k.bebanLuarBiasa)} — sertakan bukti musibah saat mengajukan ke bank)</span><strong>${rupiahLr(Math.round(k.ebitdaNormal))}</strong></div>` : ""}
       <div class="summary-row"><span>Rata-rata EBITDA per bulan</span><strong>${rupiahLr(Math.round(k.ebitdaBulanan))}</strong></div>
       <div class="summary-row"><span>Cicilan pinjaman berjalan per bulan</span><strong>${rupiah(k.cicilanBulanan)}</strong></div>
       <div class="summary-row"><span>Perkiraan kemampuan cicilan BARU per bulan (EBITDA ÷ 1,25 − cicilan berjalan)</span><strong>${rupiah(k.kapasitasCicilan)}</strong></div>
@@ -9720,6 +9728,7 @@ function buildLaporanKeuanganPrintHtml() {
       <thead><tr><th>Rasio</th><th class="r">Nilai</th><th>Patokan Bank</th><th>Status</th></tr></thead>
       <tbody>${k.rasio.map(x => `<tr><td>${escapeHtml(x.nama)}</td><td class="r">${formatRasio(x)}</td><td>${escapeHtml(x.patokan)}</td><td>${LR_STATUS_LABEL[x.status]}</td></tr>`).join("")}
         <tr><td>EBITDA periode / rata-rata per bulan</td><td class="r" colspan="3">${rupiahLr(Math.round(k.ebitda))} / ${rupiahLr(Math.round(k.ebitdaBulanan))}</td></tr>
+        ${k.bebanLuarBiasa ? `<tr><td>EBITDA normal (tanpa beban luar biasa/musibah ${rupiah(k.bebanLuarBiasa)})</td><td class="r" colspan="3">${rupiahLr(Math.round(k.ebitdaNormal))}</td></tr>` : ""}
         <tr><td>Cicilan berjalan / kemampuan cicilan baru per bulan</td><td class="r" colspan="3">${rupiah(k.cicilanBulanan)} / ${rupiah(k.kapasitasCicilan)}</td></tr>
       </tbody>
     </table>
@@ -9785,6 +9794,7 @@ document.getElementById("lk_exportExcelBtn").addEventListener("click", () => {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
     ...kesehatan.rasio.map(x => ({ Rasio: x.nama, Nilai: formatRasio(x), "Patokan Bank": x.patokan, Status: LR_STATUS_LABEL[x.status], Arti: x.arti })),
     { Rasio: "EBITDA periode", Nilai: Math.round(kesehatan.ebitda) },
+    { Rasio: "EBITDA normal (tanpa beban luar biasa/musibah)", Nilai: Math.round(kesehatan.ebitdaNormal) },
     { Rasio: "Rata-rata EBITDA per bulan", Nilai: Math.round(kesehatan.ebitdaBulanan) },
     { Rasio: "Cicilan pinjaman berjalan per bulan", Nilai: kesehatan.cicilanBulanan },
     { Rasio: "Perkiraan kemampuan cicilan baru per bulan", Nilai: kesehatan.kapasitasCicilan }

@@ -159,6 +159,21 @@ with sync_playwright() as p:
         assert n in nama, (n, nama)
     print("Skenario 7 (cetak, CSV & Excel memuat laporan rinci) OK")
 
+    # --- 8. beban luar biasa (musibah kecelakaan) ---
+    k0 = page.evaluate("computeKesehatanUsaha('2026-01-01', '2026-12-31', 'final')")
+    page.evaluate("() => state.kasUsaha.transactions.push({ id: 'lb1', tanggal: '2026-10-28', tipe: 'Keluar', kategori: KATEGORI_BEBAN_LUAR_BIASA, jumlah: 40000000, status: 'lunas', keterangan: 'Kecelakaan pikup: berobat karyawan & sparepart' })")
+    r8 = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'final')")
+    b8 = next(b for b in r8["baris"] if b["label"].startswith("Beban luar biasa"))
+    assert b8["komersial"] == -40000000 and b8["grup"] == "lain" and r8["bebanLuarBiasa"] == 40000000
+    assert r8["bebanUsaha"] == r["bebanUsaha"], "bukan beban usaha rutin"
+    assert r8["labaBasisKas"] == page.evaluate("computeLabaRugi('2026-01-01', '2026-12-31').labaBersih")
+    k8 = page.evaluate("computeKesehatanUsaha('2026-01-01', '2026-12-31', 'final')")
+    assert abs(k8["ebitda"] - (k0["ebitda"] - 40000000)) < 1 and abs(k8["ebitdaNormal"] - k0["ebitda"]) < 1
+    assert "Beban Luar Biasa (Musibah/Kecelakaan)" not in page.evaluate("KATEGORI_BIAYA")
+    page.evaluate("() => renderLabaRugi()")
+    assert "EBITDA normal" in page.evaluate("document.getElementById('lr_kesehatanRingkas').textContent")
+    print("Skenario 8 (beban luar biasa musibah: di Lain-lain, EBITDA dinormalisasi) OK")
+
     assert not errors, errors
     browser.close()
     print("PASS test_laba_rugi_rinci")
