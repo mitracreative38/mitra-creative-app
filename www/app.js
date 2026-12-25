@@ -9417,7 +9417,9 @@ function gajiOwnerPerusahaanTahun(tahun) {
 function statusSetorPphHtml(b, bulanIni) {
   const belum = Math.max(0, b.terutang - b.disetor);
   if (!b.omzet && !b.disetor) return '<span class="muted">—</span>';
-  if (!b.terutang && !b.disetor) return '<span class="muted">Belum kena pajak</span>';
+  if (!b.terutang && !b.disetor) return b.kenaPajak === 0 && b.omzet > 0 && "kumulatif" in b
+    ? '<span class="muted">Bebas pajak (omzet setahun belum lewat Rp 500 jt)</span>'
+    : '<span class="muted">Belum kena pajak</span>';
   if (belum <= 0) return '<span class="badge badge-lunas">Disetor</span>';
   if (b.masa > bulanIni) return '<span class="muted">Berjalan</span>';
   return `<span class="badge badge-pending">Belum setor ${rupiah(belum)}</span>`;
@@ -9490,7 +9492,12 @@ function renderPajakSpt() {
   tbody.innerHTML = rk.bulanList.map(b => {
     const belum = Math.max(0, b.terutang - b.disetor);
     const masaDepan = b.masa > bulanIni;
-    const status = statusSetorPphHtml(b, bulanIni);
+    const bp = rkPribadi.bulanList.find(x => x.masa === b.masa);
+    // Bulan tanpa omzet CV jangan tampak "kosong/salah": jelaskan bahwa
+    // omzetnya masuk usaha pribadi (invoice a.n. pribadi / rekening pribadi).
+    const status = !b.omzet && !b.disetor && bp && bp.omzet > 0
+      ? `<span class="muted">Nihil — omzet bulan ini ${rupiah(bp.omzet)} masuk Pribadi</span>`
+      : statusSetorPphHtml(b, bulanIni);
     return `<tr>
       <td>${NAMA_BULAN_ID[Number(b.masa.slice(5)) - 1]} ${tahun}</td>
       <td class="num">${rupiah(b.omzet)}</td>

@@ -198,6 +198,15 @@ with sync_playwright() as p:
     assert "Tidak kena pajak" in pribadi_rows and "Rp 500.000.000" in pribadi_rows, pribadi_rows
     print("Skenario 8 (cetak & CSV rekap pajak memuat CV dan Pribadi) OK")
 
+    # --- 9. bulan tanpa omzet CV diberi penjelasan, bukan tampak kosong ---
+    page.evaluate("""() => { state.kasUsaha.transactions.push({ id: 'jan-pr', tanggal: '2025-01-15', tipe: 'Masuk', kategori: 'Pendapatan Jasa', jumlah: 7000000, status: 'lunas', keterangan: 'banner klien pribadi', wpPajak: 'pribadi' }); document.getElementById('spt_tahun').value = '2025'; renderPajakSpt(); }""")
+    cv_jan = page.evaluate("document.querySelector('#spt_bulanTable tbody tr').textContent")
+    assert "masuk Pribadi" in cv_jan, cv_jan
+    pr_jan = page.evaluate("document.querySelector('#spt_pribadiBulanTable tbody tr').textContent")
+    assert "Bebas pajak" in pr_jan, pr_jan
+    page.evaluate("() => { document.getElementById('spt_tahun').value = '2026'; renderPajakSpt(); }")
+    print("Skenario 9 (bulan tanpa omzet CV dijelaskan masuk Pribadi; pribadi di bawah 500 jt = bebas pajak) OK")
+
     assert not errors, errors
     browser.close()
     print("PASS test_pajak_cv_pribadi")
