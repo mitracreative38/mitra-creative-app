@@ -8823,14 +8823,69 @@ function formatRasio(x) {
   return x.nilai.toLocaleString("id-ID", { maximumFractionDigits: 2 }) + "x";
 }
 const LR_STATUS_LABEL = { baik: "✅ Baik", cukup: "🟡 Cukup", lemah: "🔴 Perlu diperbaiki", na: "—" };
-function labaRugiPerBulan(tahun, skema, cakupan) {
-  return NAMA_BULAN_ID_LR.map((nama, i) => {
+// metode: "kas" (bawaan, sesuai tanggal uang keluar/masuk) atau "tanding"
+// (metode penandingan). Basis kas murni membuat margin bulanan naik-turun
+// tidak wajar: pembelian material sering dicatat sekaligus di bulan lain
+// (mis. input Daftar Belanja akhir bulan, atau sisa selisih rekonsiliasi di
+// Desember), sementara pembayaran klien masuk di bulan lain lagi. Metode
+// penandingan membagi BIAYA LANGSUNG setahun (bahan, upah, subkon, alat +
+// penyesuaian rekonsiliasi yang berisi material/upah belum terinci) ke
+// bulan-bulan mengikuti PENDAPATAN yang diterima, dibobot rasio biaya tiap
+// proyek (proyek boros biaya -> bulan pembayarannya menanggung biaya lebih
+// besar). Total setahun TETAP sama dengan basis kas.
+const LR_METODE_BULANAN_LABEL = {
+  tanding: "Biaya langsung ditandingkan dengan pendapatan (per proyek)",
+  kas: "Basis kas (sesuai tanggal uang keluar/masuk)"
+};
+function labaRugiPerBulan(tahun, skema, cakupan, metode) {
+  const data = NAMA_BULAN_ID_LR.map((nama, i) => {
     const mulai = `${tahun}-${String(i + 1).padStart(2, "0")}-01`;
     const selesai = isoTanggalLokal(new Date(Number(tahun), i + 1, 0));
     const r = computeLabaRugiRinci(mulai, selesai, skema, true, cakupan);
+    const pj = r.baris.find(b => b.jenis === "item" && (b.label || "").toLowerCase().startsWith(LR_PENYESUAIAN_KATA));
     return { nama, mulai, selesai, pendapatanUsaha: r.pendapatanUsaha, bebanPokok: r.bebanPokok, labaKotor: r.labaKotor,
-      bebanUsaha: r.bebanUsaha, lainBersih: r.lainBersih, labaBersih: r.labaBersih };
+      bebanUsaha: r.bebanUsaha, lainBersih: r.lainBersih, labaBersih: r.labaBersih, penyesuaian: pj ? -(pj.komersial || 0) : 0 };
   });
+  if (metode !== "tanding") return data;
+  const awal = `${tahun}-01-01`, akhir = `${tahun}-12-31`;
+  const pool = data.reduce((s, d) => s + d.bebanPokok + d.penyesuaian, 0);
+  // Rasio biaya langsung / pendapatan per proyek dalam tahun ini.
+  const dalamTahun = t => (t.tanggal || "") >= awal && (t.tanggal || "") <= akhir;
+  const ikutCakupan = t => !cakupan || cakupan === "gabungan" || wpPajakTxn(t) === cakupan;
+  const pendapatanTxns = state.kasUsaha.transactions.filter(t => isTxnOmzet(t) && dalamTahun(t) && ikutCakupan(t));
+  const biayaP = {}, pendP = {};
+  state.kasUsaha.transactions.forEach(t => {
+    if (!t.proyekId || !dalamTahun(t)) return;
+    if (t.tipe === "Keluar" && LR_BEBAN_POKOK.includes(t.kategori) && (t.status || "lunas") !== "menunggu_persetujuan")
+      biayaP[t.proyekId] = (biayaP[t.proyekId] || 0) + Math.max(0, t.jumlah || 0);
+  });
+  pendapatanTxns.forEach(t => { if (t.proyekId) pendP[t.proyekId] = (pendP[t.proyekId] || 0) + nilaiOmzetPajak(t); });
+  const totPend = pendapatanTxns.reduce((s, t) => s + nilaiOmzetPajak(t), 0);
+  const rasioUmum = totPend > 0 ? pool / totPend : 1;
+  const rasio = id => {
+    if (!id || !(pendP[id] > 0) || !(biayaP[id] > 0)) return rasioUmum;
+    return Math.min(3, Math.max(0.05, biayaP[id] / pendP[id]));
+  };
+  const bobot = data.map(() => 0);
+  pendapatanTxns.forEach(t => {
+    const i = Number((t.tanggal || "").slice(5, 7)) - 1;
+    if (i >= 0 && i < 12) bobot[i] += nilaiOmzetPajak(t) * rasio(t.proyekId);
+  });
+  for (let i = 0; i < 12; i++) bobot[i] = Math.max(0, bobot[i]);
+  const totBobot = bobot.reduce((s, x) => s + x, 0);
+  if (!(totBobot > 0) || !pool) return data;
+  let sisa = Math.round(pool);
+  return data.map((d, i) => {
+    const alok = i === 11 ? sisa : Math.round(pool * bobot[i] / totBobot);
+    sisa -= alok;
+    const bebanUsaha = d.bebanUsaha - d.penyesuaian;
+    const labaKotor = d.pendapatanUsaha - alok;
+    return { ...d, bebanPokok: alok, labaKotor, bebanUsaha, labaBersih: labaKotor - bebanUsaha + d.lainBersih, penyesuaian: 0 };
+  });
+}
+function metodeLrBulanan() {
+  const el = document.getElementById("lr_bulananMetode");
+  return el ? el.value : "tanding";
 }
 function rupiahKoreksi(v) { return v ? rupiah(v) : ""; }
 function rupiahLr(v) { return v < 0 ? `(${rupiah(-v)})` : rupiah(v); }
@@ -9016,8 +9071,13 @@ function renderKesehatanUsaha(mulai, selesai, skema) {
 function renderLabaRugiBulanan(tahun, skema, cakupan) {
   const tbody = document.querySelector("#lr_bulananTable tbody");
   if (!tbody) return;
-  const data = labaRugiPerBulan(tahun, skema, cakupan);
+  const metode = metodeLrBulanan();
+  const data = labaRugiPerBulan(tahun, skema, cakupan, metode);
   document.getElementById("lr_bulananJudul").textContent = `Laba Rugi per Bulan — ${tahun}${cakupan && cakupan !== "gabungan" ? ` · ${LR_CAKUPAN_LABEL[cakupan]}` : ""}`;
+  const ket = document.getElementById("lr_bulananKet");
+  if (ket) ket.textContent = metode === "tanding"
+    ? "Biaya langsung (bahan, upah, subkon + sisa penyesuaian rekonsiliasi) dibagi ke bulan-bulan mengikuti pembayaran klien per proyek, supaya margin bulanan mencerminkan proyek yang dikerjakan — bukan tanggal nota diinput. Total setahun sama dengan basis kas. Biaya umum & lain-lain tetap di bulan terjadinya."
+    : "Basis kas murni: biaya dicatat di bulan uangnya keluar/diinput. Margin bisa melonjak di bulan yang belanjanya belum dicatat (mis. nota diinput sekaligus di bulan lain).";
   const tot = k => data.reduce((s, d) => s + d[k], 0);
   // Margin di bulan dengan omzet sangat kecil tidak bermakna (mis. -5.939%).
   const margin = (l, p) => (p && Math.abs(l / p) <= 10 ? (l / p * 100).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + "%" : "—");
@@ -9156,6 +9216,8 @@ document.getElementById("lr_skemaPajak").addEventListener("change", e => {
   renderLabaRugi();
 });
 document.getElementById("lr_cakupan").addEventListener("change", renderLabaRugi);
+document.getElementById("lr_bulananMetode").addEventListener("change", () =>
+  renderLabaRugiBulanan(document.getElementById("lr_selesai").value.slice(0, 4) || hariIniIso().slice(0, 4), skemaPajakLr(), cakupanLr()));
 ["pjk_mulai", "pjk_selesai"].forEach(id => document.getElementById(id).addEventListener("change", e => { e.target.dataset.ikutLr = "0"; }));
 document.getElementById("lr_selesai").addEventListener("change", renderLabaRugi);
 document.getElementById("nr_tanggal").addEventListener("change", renderNeraca);
@@ -9690,7 +9752,8 @@ function buildLaporanKeuanganPrintHtml() {
   const r = computeLabaRugiRinci(mulai, selesai, skema, false, cakupan);
   const nr = computeNeraca(tanggalNeraca);
   const k = computeKesehatanUsaha(mulai, selesai, skema);
-  const bulanan = labaRugiPerBulan(selesai.slice(0, 4), skema, cakupan);
+  const metodeBln = metodeLrBulanan();
+  const bulanan = labaRugiPerBulan(selesai.slice(0, 4), skema, cakupan, metodeBln);
   const sel = v => (v ? rupiahLr(v) : "");
   const barisCetak = b => b.jenis === "judul"
     ? `<tr style="background:#f3f4f6;"><td colspan="5"><strong>${escapeHtml(b.label)}</strong></td></tr>`
@@ -9719,7 +9782,8 @@ function buildLaporanKeuanganPrintHtml() {
     </table>
     <p style="font-size:10.5px; color:#666; margin:0 0 14px;">Perlakuan pajak: ${skema === "final" ? "PPh Final UMKM 0,5% (PP 55/2022) — penghasilan usaha dikoreksi negatif & biayanya dikoreksi positif (penghasilan neto fiskal 0)." : "tarif umum PPh Badan (Ps. 17 & 31E)."} Basis kas, disusun otomatis dari pembukuan aplikasi.</p>
 
-    <p class="doc-p" style="font-weight:700; margin-bottom:6px;">Laba Rugi per Bulan — ${selesai.slice(0, 4)}</p>
+    <p class="doc-p" style="font-weight:700; margin-bottom:2px;">Laba Rugi per Bulan — ${selesai.slice(0, 4)}</p>
+    <p style="font-size:10px; color:#666; margin:0 0 6px;">Metode: ${escapeHtml(LR_METODE_BULANAN_LABEL[metodeBln] || LR_METODE_BULANAN_LABEL.kas)}${metodeBln === "tanding" ? " — total setahun sama dengan basis kas" : ""}.</p>
     <table class="doc-items" style="margin-bottom:14px; font-size:10.5px;">
       <thead><tr><th>Bulan</th><th class="r">Pendapatan Usaha</th><th class="r">Beban Pokok</th><th class="r">Laba Kotor</th><th class="r">Beban Usaha</th><th class="r">Lain-lain</th><th class="r">Laba Bersih</th></tr></thead>
       <tbody>${bulanan.map(d => `<tr><td>${d.nama}</td><td class="r">${rupiah(d.pendapatanUsaha)}</td><td class="r">${rupiahLr(-d.bebanPokok)}</td><td class="r">${rupiahLr(d.labaKotor)}</td><td class="r">${rupiahLr(-d.bebanUsaha)}</td><td class="r">${rupiahLr(d.lainBersih)}</td><td class="r">${rupiahLr(d.labaBersih)}</td></tr>`).join("")}
@@ -9793,10 +9857,13 @@ document.getElementById("lk_exportExcelBtn").addEventListener("click", () => {
     { Deskripsi: "PPh Final sudah dibayar", Komersial: rinci.pphFinalDibayar },
     { Deskripsi: "Estimasi PPh Badan tarif umum (pembanding)", Komersial: rinci.pphUmumEstimasi }
   ]), "Laba Rugi");
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(labaRugiPerBulan(selesai.slice(0, 4), skema, cakupan).map(d => ({
+  const barisBulanXlsx = metode => labaRugiPerBulan(selesai.slice(0, 4), skema, cakupan, metode).map(d => ({
     Bulan: d.nama, "Pendapatan Usaha": d.pendapatanUsaha, "Beban Pokok": d.bebanPokok, "Laba Kotor": d.labaKotor,
-    "Beban Usaha": d.bebanUsaha, "Lain-lain (bersih)": d.lainBersih, "Laba Bersih": d.labaBersih
-  }))), "Laba Rugi per Bulan");
+    "Beban Usaha": d.bebanUsaha, "Lain-lain (bersih)": d.lainBersih, "Laba Bersih": d.labaBersih,
+    Margin: d.pendapatanUsaha ? Math.round(d.labaBersih / d.pendapatanUsaha * 1000) / 10 + "%" : ""
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(barisBulanXlsx("tanding")), "Laba Rugi per Bulan");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(barisBulanXlsx("kas")), "LR per Bulan (Basis Kas)");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
     ...kesehatan.rasio.map(x => ({ Rasio: x.nama, Nilai: formatRasio(x), "Patokan Bank": x.patokan, Status: LR_STATUS_LABEL[x.status], Arti: x.arti })),
     { Rasio: "EBITDA periode", Nilai: Math.round(kesehatan.ebitda) },
