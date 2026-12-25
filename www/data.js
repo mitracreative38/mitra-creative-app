@@ -69,7 +69,11 @@ const KATEGORI_PEMBELIAN_ASET = "Pembelian Aset Tetap";
 // Uang yang DIKEMBALIKAN ke klien (refund DP/termin): bukan biaya, tetapi
 // pengurang pendapatan -- mengurangi omzet PPh Final & termin proyek.
 const KATEGORI_REFUND_KLIEN = "Refund ke Klien (Pengurang Pendapatan)";
-const KATEGORI_USAHA = ["Pendapatan Jasa", "Pendapatan Sewa Aset", "Pendapatan Lain-lain", "Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain", KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET, KATEGORI_REFUND_KLIEN];
+// Kerugian karena musibah (kecelakaan kendaraan, kebakaran, bencana, dsb.):
+// kejadian sekali, dipisah dari biaya rutin supaya laba normal usaha
+// terbaca benar oleh bank (EBITDA dinormalisasi).
+const KATEGORI_BEBAN_LUAR_BIASA = "Beban Luar Biasa (Musibah/Kecelakaan)";
+const KATEGORI_USAHA = ["Pendapatan Jasa", "Pendapatan Sewa Aset", "Pendapatan Lain-lain", "Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain", KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA];
 const KLIEN_TAHAP = ["Leads", "Penawaran Terkirim", "Nego", "Deal/SPK", "Selesai", "Hilang"];
 const KLIEN_SUMBER = ["Referral", "Online/Sosmed", "Pameran", "Follow-up Lama", "Lainnya"];
 const KLIEN_KONTAK_TIPE = ["Pusat", "Area"];
