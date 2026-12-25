@@ -3174,7 +3174,7 @@ document.getElementById("kal_grid").addEventListener("click", e => {
 
 // ===== Gelombang 1 kontrol uang: Utang Usaha, Anggaran Biaya, Opname Kas =====
 const KATEGORI_BIAYA = KATEGORI_USAHA.filter(k => !k.startsWith("Pendapatan") &&
-  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET && k !== KATEGORI_REFUND_KLIEN && k !== KATEGORI_BEBAN_LUAR_BIASA);
+  k !== KATEGORI_PRIVE_USAHA && k !== KATEGORI_PEMBELIAN_ASET && k !== KATEGORI_REFUND_KLIEN && k !== KATEGORI_BEBAN_LUAR_BIASA && k !== KATEGORI_SETORAN_MODAL);
 function utangDibayar(utangId, sampaiTanggal) {
   return state.kasUsaha.transactions
     .filter(t => t.sumberUtangId === utangId && (t.status || "lunas") !== "menunggu_persetujuan")
@@ -4674,7 +4674,7 @@ function computePemeriksaanIntegrasi() {
 
   // 12c. Kategori Kas Perusahaan di luar daftar baku: tidak terbaca benar
   // oleh Anggaran, Margin Proyek & ringkasan laporan.
-  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA,
+  const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA, KATEGORI_SETORAN_MODAL,
     KATEGORI_PINJAMAN_BUNGA, "Pajak PPh Final", "Pengembalian Dana/Non-Pendapatan"]));
   const katAsing = state.kasUsaha.transactions.filter(t => t.kategori && !katBaku.has(t.kategori));
   if (katAsing.length) {
@@ -8478,7 +8478,7 @@ document.getElementById("kld_toPwBtn").addEventListener("click", () => {
 // muncul bertahap sebagai penyusutan). Gaji Owner otomatis tetap beban
 // (kategori Biaya Operasional) sesuai pengaturan Owner.
 const KATEGORI_NON_LABA_RUGI = new Set([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK,
-  KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET]);
+  KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET, KATEGORI_SETORAN_MODAL]);
 function totalKasKeluarKategori(kategori, mulai, selesai) {
   return state.kasUsaha.transactions
     .filter(t => t.tipe === "Keluar" && t.kategori === kategori &&
@@ -8919,6 +8919,11 @@ function renderLabaRugi() {
       const el = document.getElementById(id);
       if (el) el.textContent = rupiah(totalKasKeluarKategori(kat, mulaiInput.value, selesaiInput.value));
     });
+  const setoranEl = document.getElementById("lr_setoranModal");
+  if (setoranEl) setoranEl.textContent = rupiah(state.kasUsaha.transactions
+    .filter(t => t.tipe === "Masuk" && t.kategori === KATEGORI_SETORAN_MODAL && (t.status || "lunas") === "lunas" &&
+      t.tanggal >= mulaiInput.value && t.tanggal <= selesaiInput.value)
+    .reduce((s, t) => s + (t.jumlah || 0), 0));
   const setelahEl = document.getElementById("lr_labaSetelahPenyusutan");
   setelahEl.textContent = rupiah(labaBersih - penyusutan);
   setelahEl.className = labaBersih - penyusutan >= 0 ? "" : "bad";

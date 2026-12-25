@@ -73,7 +73,10 @@ const KATEGORI_REFUND_KLIEN = "Refund ke Klien (Pengurang Pendapatan)";
 // kejadian sekali, dipisah dari biaya rutin supaya laba normal usaha
 // terbaca benar oleh bank (EBITDA dinormalisasi).
 const KATEGORI_BEBAN_LUAR_BIASA = "Beban Luar Biasa (Musibah/Kecelakaan)";
-const KATEGORI_USAHA = ["Pendapatan Jasa", "Pendapatan Sewa Aset", "Pendapatan Lain-lain", "Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain", KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA];
+// Uang pribadi/keluarga Owner yang masuk ke rekening usaha: menambah modal,
+// BUKAN pendapatan (tidak kena PPh Final, tidak masuk Laba Rugi).
+const KATEGORI_SETORAN_MODAL = "Setoran Modal Owner (Bukan Pendapatan)";
+const KATEGORI_USAHA = ["Pendapatan Jasa", "Pendapatan Sewa Aset", "Pendapatan Lain-lain", "Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Operasional", "Biaya Transport", "Biaya Alat", "Biaya Lain-lain", KATEGORI_PRIVE_USAHA, KATEGORI_PEMBELIAN_ASET, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA, KATEGORI_SETORAN_MODAL];
 const KLIEN_TAHAP = ["Leads", "Penawaran Terkirim", "Nego", "Deal/SPK", "Selesai", "Hilang"];
 const KLIEN_SUMBER = ["Referral", "Online/Sosmed", "Pameran", "Follow-up Lama", "Lainnya"];
 const KLIEN_KONTAK_TIPE = ["Pusat", "Area"];
