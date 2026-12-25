@@ -5942,6 +5942,8 @@ function renderInvoiceProyek(p) {
           <button class="icon-btn" data-print-invoice="${inv.id}" title="Cetak Invoice">🖨️</button>
           <button class="icon-btn" data-print-kwitansi="${inv.id}" title="Cetak Kwitansi (setelah Dibayar)">🧾</button>
           <button class="icon-btn" data-foto-invoice="${inv.id}" title="Foto bukti pekerjaan — ikut tercetak sebagai lampiran invoice">📷${(inv.foto && inv.foto.length) ? `<span style="font-size:10px;">${inv.foto.length}</span>` : ""}</button>
+          <button class="icon-btn" data-edit-invoice="${inv.id}" title="Edit invoice — ubah tanggal, keterangan, jumlah, atau tambah/ubah rincian pekerjaan (nomor invoice tetap)">✏️</button>
+          <button class="icon-btn" data-salin-invoice="${inv.id}" title="Salin jadi invoice BARU (mis. tagihan maintenance bulan berikutnya) — rincian ikut tersalin, tinggal disesuaikan">📋</button>
           <button class="icon-btn" data-delete-invoice="${inv.id}" title="Hapus">🗑️</button>
         </div>
       </td>
@@ -6034,6 +6036,17 @@ document.querySelector("#pd_invoiceTable tbody").addEventListener("click", e => 
   const kwBtn = e.target.closest("[data-print-kwitansi]");
   const delBtn = e.target.closest("[data-delete-invoice]");
   const fotoBtn = e.target.closest("[data-foto-invoice]");
+  const editBtn = e.target.closest("[data-edit-invoice]");
+  const salinBtn = e.target.closest("[data-salin-invoice]");
+  if (editBtn || salinBtn) {
+    if (proyekArsipGuard(p)) return;
+    const inv = (p.invoices || []).find(i => i.id === (editBtn ? editBtn.dataset.editInvoice : salinBtn.dataset.salinInvoice));
+    if (!inv) return;
+    const mode = editBtn ? "edit" : "salin";
+    if (Array.isArray(inv.addendumItems) && inv.addendumItems.length) bukaInvpModal(p, mode, inv);
+    else bukaInvEditModal(p, mode, inv);
+    return;
+  }
   if (fotoBtn) {
     const inv = (p.invoices || []).find(i => i.id === fotoBtn.dataset.fotoInvoice);
     if (!inv) return;
@@ -6367,9 +6380,10 @@ function fotoInvoiceThumbHtml(f, i, delAttr, capAttr) {
   </figure>`;
 }
 // --- Modal buat Invoice Pekerjaan baru ---
-function invpTambahBaris() {
+function invpTambahBaris(isi) {
   const tbody = document.querySelector("#invp_itemsTable tbody");
   const tr = document.createElement("tr");
+  tr.dataset.acuan = (isi && isi.acuanNomor) || "";
   tr.innerHTML = `
     <td><input type="text" class="invp-uraian" placeholder="mis. Servis & isi ulang freon AC 1 PK"></td>
     <td><input type="text" class="invp-spes" placeholder="opsional"></td>
@@ -6379,6 +6393,13 @@ function invpTambahBaris() {
     <td><button type="button" class="icon-btn invp-hapusBaris" title="Hapus baris">🗑️</button></td>`;
   tbody.appendChild(tr);
   attachNumberFormatting(tr.querySelector(".invp-harga"));
+  if (isi) {
+    tr.querySelector(".invp-uraian").value = isi.uraian || "";
+    tr.querySelector(".invp-spes").value = isi.spesifikasi || "";
+    tr.querySelector(".invp-vol").value = isi.volume || 1;
+    tr.querySelector(".invp-satuan").value = isi.satuan || "ls";
+    tr.querySelector(".invp-harga").value = isi.hargaSatuan ? Number(isi.hargaSatuan).toLocaleString("id-ID") : "";
+  }
 }
 function invpItems() {
   return Array.from(document.querySelectorAll("#invp_itemsTable tbody tr")).map(tr => ({
@@ -6386,7 +6407,8 @@ function invpItems() {
     spesifikasi: tr.querySelector(".invp-spes").value.trim(),
     volume: parseFloat(tr.querySelector(".invp-vol").value) || 0,
     satuan: tr.querySelector(".invp-satuan").value.trim() || "ls",
-    hargaSatuan: parseNumberInput(tr.querySelector(".invp-harga").value)
+    hargaSatuan: parseNumberInput(tr.querySelector(".invp-harga").value),
+    acuanNomor: tr.dataset.acuan || ""
   })).filter(it => it.uraian || it.hargaSatuan > 0);
 }
 function invpHitungTotal() {
@@ -6403,20 +6425,73 @@ function renderInvpFoto() {
     ? INVP_FOTO.map((f, i) => fotoInvoiceThumbHtml(f, i, "data-invp-del", "data-invp-cap")).join("")
     : '<span class="muted" style="font-size:12px;">Belum ada foto — opsional, bisa juga ditambahkan nanti lewat tombol 📷.</span>';
 }
-document.getElementById("pd_invPekerjaanBtn").addEventListener("click", () => {
-  const p = state.proyek.find(x => x.id === currentProyekId);
-  if (!p || proyekArsipGuard(p)) return;
-  INVP_FOTO = [];
-  document.getElementById("invp_tanggal").value = hariIniIso();
-  document.getElementById("invp_pph").value = pphRateUntukProyek(p);
-  document.getElementById("invp_keterangan").value = `Tagihan pekerjaan — ${p.nama}`;
+// Mode modal Invoice Pekerjaan: "baru" (buat), "edit" (ubah invoice yang
+// sudah ada -- nomor, status & tautan Kas tetap; bisa tambah/hapus baris
+// rincian), atau "salin" (invoice BARU dari invoice lama, mis. tagihan
+// maintenance bulan berikutnya, supaya tidak mengetik ulang rinciannya).
+// Permintaan Owner 25/12: invoice harus bisa diedit & ditambah.
+let INVP_MODE = { mode: "baru", invId: null, jenis: "pekerjaan" };
+// Persen PPh invoice berrincian. Invoice lama ada yang tidak menyimpan
+// inv.pph -- dihitung balik dari total vs jumlah rincian supaya total
+// invoice TIDAK berubah sendiri hanya karena dibuka untuk diedit.
+function pphRateDariInvoice(p, inv) {
+  if (typeof inv.pph === "number") return inv.pph;
+  const sub = (inv.addendumItems || []).reduce((s, it) => s + (it.volume || 1) * (it.hargaSatuan || 0), 0);
+  if (sub > 0 && (inv.jumlah || 0) >= sub) return Math.round(((inv.jumlah / sub) - 1) * 10000) / 100;
+  return pphRateUntukProyek(p);
+}
+function bukaInvpModal(p, mode, sumber, opsi) {
+  opsi = opsi || {};
+  INVP_MODE = { mode, invId: mode === "edit" ? sumber.id : null,
+    jenis: sumber ? (sumber.jenis || (Array.isArray(sumber.addendumItems) && sumber.addendumItems.length ? "" : "pekerjaan")) : "pekerjaan" };
+  const items = opsi.items || (sumber && sumber.addendumItems) || [];
+  INVP_FOTO = mode === "edit" && sumber && sumber.foto ? sumber.foto.map(f => ({ ...f })) : [];
+  document.getElementById("invp_tanggal").value = mode === "edit" ? (opsi.tanggal || sumber.tanggal || hariIniIso()) : hariIniIso();
+  document.getElementById("invp_pph").value = opsi.pph !== undefined ? opsi.pph
+    : (sumber ? pphRateDariInvoice(p, sumber) : pphRateUntukProyek(p));
+  document.getElementById("invp_keterangan").value = opsi.keterangan || (sumber ? sumber.keterangan || "" : `Tagihan pekerjaan — ${p.nama}`);
   document.querySelector("#invp_itemsTable tbody").innerHTML = "";
-  invpTambahBaris();
-  invpTambahBaris();
+  if (items.length) items.forEach(it => invpTambahBaris(it)); else { invpTambahBaris(); invpTambahBaris(); }
+  const judul = { baru: "Buat Invoice Pekerjaan", edit: `Edit Invoice ${sumber ? sumber.nomor : ""}`, salin: `Salin Invoice ${sumber ? sumber.nomor : ""} → Invoice Baru` }[mode];
+  document.getElementById("invp_judul").textContent = judul;
+  document.getElementById("invp_submitBtn").textContent = mode === "edit" ? "Simpan Perubahan & Cetak" : "Simpan & Cetak Invoice";
+  const info = document.getElementById("invp_infoEdit");
+  if (mode === "edit") {
+    info.style.display = "";
+    info.textContent = `Mengubah Invoice ${sumber.nomor} — nomor & status tetap. Tambah baris lewat "+ Tambah Baris", hapus baris lewat 🗑️.` +
+      (sumber.status === "dibayar" ? " Invoice ini sudah DIBAYAR: kalau totalnya berubah, catatan Kas Masuk yang tertaut ikut disesuaikan." : "");
+  } else if (mode === "salin") {
+    info.style.display = "";
+    info.textContent = `Rincian dari Invoice ${sumber.nomor} sudah tersalin. Sesuaikan tanggal, periode & volume, lalu simpan — dibuat sebagai invoice BARU bernomor baru (invoice lama tidak berubah). Foto bukti tidak ikut disalin.`;
+  } else { info.style.display = "none"; info.textContent = ""; }
   renderInvpFoto();
   invpHitungTotal();
   document.getElementById("invPekerjaanModal").classList.add("open");
+}
+document.getElementById("pd_invPekerjaanBtn").addEventListener("click", () => {
+  const p = state.proyek.find(x => x.id === currentProyekId);
+  if (!p || proyekArsipGuard(p)) return;
+  bukaInvpModal(p, "baru", null);
 });
+// Total invoice yang sudah DIBAYAR berubah karena diedit: Kas Masuk yang
+// tertaut (sumberInvoiceId) ikut disesuaikan supaya Kas, Termin proyek,
+// Laba Rugi, Neraca & Pajak tetap selaras. Kas hasil impor rekening bank
+// (kasManualOk, tanpa tautan) TIDAK diubah -- itu uang yang benar-benar
+// masuk. Mengembalikan false bila dibatalkan / periode sudah tutup buku.
+function sesuaikanKasInvoiceDiedit(p, inv, jumlahBaru) {
+  if ((inv.jumlah || 0) === jumlahBaru) return true;
+  const txn = state.kasUsaha.transactions.find(t => t.sumberInvoiceId === inv.id);
+  if (txn) {
+    if (guardPeriodeTerkunci(txn.tanggal)) return false;
+    if (!confirm(`Invoice ${inv.nomor} sudah tercatat di Kas Perusahaan sebagai pemasukan ${rupiah(txn.jumlah)} (${formatTanggal(txn.tanggal)}).\n\nTotal invoice berubah menjadi ${rupiah(jumlahBaru)} — catatan Kas itu ikut diubah ke ${rupiah(jumlahBaru)}.\n\nLanjutkan?`)) return false;
+    const lama = { ...txn };
+    txn.jumlah = jumlahBaru;
+    mirrorKasUsahaUpsert(txn, lama);
+  } else if (inv.status === "dibayar") {
+    if (!confirm(`Invoice ${inv.nomor} sudah berstatus Dibayar dan uangnya tercatat lewat impor rekening bank.\n\nTotal invoice akan berubah dari ${rupiah(inv.jumlah || 0)} menjadi ${rupiah(jumlahBaru)}, tetapi catatan Kas dari rekening bank TIDAK diubah (itu uang yang benar-benar masuk).\n\nLanjutkan?`)) return false;
+  }
+  return true;
+}
 document.getElementById("invp_addRowBtn").addEventListener("click", () => { invpTambahBaris(); invpHitungTotal(); });
 document.querySelector("#invp_itemsTable tbody").addEventListener("click", e => {
   const btn = e.target.closest(".invp-hapusBaris");
@@ -6449,6 +6524,27 @@ document.getElementById("invPekerjaanForm").addEventListener("submit", e => {
   const pphValue = Math.round(subtotal * rate / 100);
   const keterangan = document.getElementById("invp_keterangan").value.trim() || `Tagihan pekerjaan — ${p.nama}`;
   if (!p.invoices) p.invoices = [];
+  const itemsSimpan = rows.map(it => ({ uraian: it.uraian, spesifikasi: it.spesifikasi, volume: it.volume || 1, satuan: it.satuan, hargaSatuan: it.hargaSatuan, acuanNomor: it.acuanNomor || "" }));
+  if (INVP_MODE.mode === "edit") {
+    const ada = p.invoices.find(i => i.id === INVP_MODE.invId);
+    if (!ada) { alert("Invoice yang diedit tidak ditemukan (mungkin sudah dihapus)."); closeModals(); return; }
+    if (!sesuaikanKasInvoiceDiedit(p, ada, subtotal + pphValue)) return;
+    ada.tanggal = tanggal;
+    ada.keterangan = keterangan;
+    ada.jumlah = subtotal + pphValue;
+    ada.pph = rate;
+    ada.addendumItems = itemsSimpan;
+    ada.foto = INVP_FOTO.slice();
+    if (!ada.jenis && INVP_MODE.jenis) ada.jenis = INVP_MODE.jenis;
+    saveState();
+    mirrorProyekUpsert(p);
+    closeModals();
+    renderAll();
+    renderInvoiceProyek(p);
+    printInvoice(p, ada);
+    return;
+  }
+  const jenisBaru = INVP_MODE.mode === "salin" ? INVP_MODE.jenis : "pekerjaan";
   const inv = {
     id: uid(),
     nomor: nextInvoiceNomor(),
@@ -6457,21 +6553,85 @@ document.getElementById("invPekerjaanForm").addEventListener("submit", e => {
     jumlah: subtotal + pphValue,
     status: "draft",
     tanggalBayar: "",
-    jenis: "pekerjaan",
     pph: rate,
     // Memakai field addendumItems supaya SELURUH mesin yang sudah ada ikut
     // bekerja tanpa duplikasi: format cetak item + PPh tersamar, dikecualikan
     // dari hitungan "Sudah Ditagih" nilai kontrak, dan aman dari heal PPh
     // (inv.pph selalu terisi angka di sini).
-    addendumItems: rows.map(it => ({ uraian: it.uraian, spesifikasi: it.spesifikasi, volume: it.volume || 1, satuan: it.satuan, hargaSatuan: it.hargaSatuan, acuanNomor: "" })),
+    addendumItems: itemsSimpan,
     foto: INVP_FOTO.slice()
   };
+  if (jenisBaru) inv.jenis = jenisBaru;
   p.invoices.push(inv);
   saveState();
   mirrorProyekUpsert(p);
   closeModals();
   renderInvoiceProyek(p);
   printInvoice(p, inv);
+});
+// --- Modal edit / salin invoice biasa (termin / manual tanpa rincian) ---
+let INVE_MODE = { mode: "edit", invId: null };
+attachNumberFormatting(document.getElementById("inve_jumlah"));
+function invoiceTautTermin(p, inv) {
+  return (p.rencanaTermin || []).some(r => r.invoiceId === inv.id);
+}
+function bukaInvEditModal(p, mode, inv) {
+  INVE_MODE = { mode, invId: inv.id };
+  document.getElementById("inve_judul").textContent = mode === "edit" ? `Edit Invoice ${inv.nomor}` : `Salin Invoice ${inv.nomor} → Invoice Baru`;
+  document.getElementById("inve_submitBtn").textContent = mode === "edit" ? "Simpan Perubahan" : "Simpan & Cetak Invoice Baru";
+  document.getElementById("inve_tanggal").value = mode === "edit" ? (inv.tanggal || hariIniIso()) : hariIniIso();
+  document.getElementById("inve_keterangan").value = inv.keterangan || "";
+  document.getElementById("inve_jumlah").value = inv.jumlah ? Number(inv.jumlah).toLocaleString("id-ID") : "";
+  const termin = invoiceTautTermin(p, inv);
+  document.getElementById("inve_info").textContent = mode === "edit"
+    ? `Nomor & status invoice tetap.${inv.status === "dibayar" ? " Invoice ini sudah DIBAYAR: kalau jumlahnya berubah, catatan Kas Masuk yang tertaut ikut disesuaikan." : ""}${termin ? " Invoice ini tertaut ke rencana termin kontrak." : ""}`
+    : `Membuat invoice BARU bernomor baru dari Invoice ${inv.nomor} (invoice lama tidak berubah).`;
+  // Termin kontrak dicetak dengan format termin (rincian kontrak + status
+  // termin) -- tidak diubah jadi tagihan berrincian supaya cetakannya benar.
+  document.getElementById("inve_rincianWrap").style.display = termin ? "none" : "";
+  document.getElementById("invEditModal").classList.add("open");
+}
+document.getElementById("inve_rincianBtn").addEventListener("click", () => {
+  const p = state.proyek.find(x => x.id === currentProyekId);
+  const inv = p && (p.invoices || []).find(i => i.id === INVE_MODE.invId);
+  if (!p || !inv) return;
+  const jumlah = parseNumberInput(document.getElementById("inve_jumlah").value) || inv.jumlah || 0;
+  const keterangan = document.getElementById("inve_keterangan").value.trim() || inv.keterangan || "";
+  const tanggal = document.getElementById("inve_tanggal").value;
+  closeModals();
+  // Baris pertama = tagihan yang sudah ada (PPh 0 supaya total tidak
+  // berubah); pengguna tinggal menambah baris pekerjaan lainnya.
+  bukaInvpModal(p, INVE_MODE.mode, inv, {
+    items: [{ uraian: keterangan, spesifikasi: "", volume: 1, satuan: "ls", hargaSatuan: jumlah, acuanNomor: "" }],
+    pph: 0, keterangan, tanggal
+  });
+  INVP_MODE.jenis = "pekerjaan";
+});
+document.getElementById("invEditForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const p = state.proyek.find(x => x.id === currentProyekId);
+  if (!p || proyekArsipGuard(p)) return;
+  const sumber = (p.invoices || []).find(i => i.id === INVE_MODE.invId);
+  if (!sumber) { alert("Invoice tidak ditemukan (mungkin sudah dihapus)."); closeModals(); return; }
+  const tanggal = document.getElementById("inve_tanggal").value;
+  const keterangan = document.getElementById("inve_keterangan").value.trim();
+  const jumlah = parseNumberInput(document.getElementById("inve_jumlah").value);
+  if (!tanggal || !keterangan || !(jumlah > 0)) { alert("Isi tanggal, keterangan, dan jumlah invoice terlebih dahulu."); return; }
+  let target;
+  if (INVE_MODE.mode === "edit") {
+    if (!sesuaikanKasInvoiceDiedit(p, sumber, jumlah)) return;
+    sumber.tanggal = tanggal; sumber.keterangan = keterangan; sumber.jumlah = jumlah;
+    target = sumber;
+  } else {
+    target = { id: uid(), nomor: nextInvoiceNomor(), tanggal, keterangan, jumlah, status: "draft", tanggalBayar: "" };
+    p.invoices.push(target);
+  }
+  saveState();
+  mirrorProyekUpsert(p);
+  closeModals();
+  renderAll();
+  renderInvoiceProyek(p);
+  if (INVE_MODE.mode === "salin") printInvoice(p, target);
 });
 // --- Modal foto bukti untuk invoice yang sudah ada (jenis apa pun) ---
 function invFotoCari() {

@@ -4430,10 +4430,11 @@
 <div class="modal-backdrop" id="invPekerjaanModal">
   <div class="modal" style="max-width:880px;">
     <div class="modal-head">
-      <h3>Buat Invoice Pekerjaan</h3>
+      <h3 id="invp_judul">Buat Invoice Pekerjaan</h3>
       <button class="modal-close" data-close-modal>&times;</button>
     </div>
     <form id="invPekerjaanForm">
+      <p id="invp_infoEdit" class="muted" style="display:none; font-size:12px; margin:0 0 10px; padding:8px 10px; border-radius:6px; background:var(--bg-soft, #eef4ff);"></p>
       <p class="muted" style="font-size:12px; margin:0 0 10px;">Tagihan untuk pekerjaan yang <strong>sudah dikerjakan/selesai</strong> (maintenance, servis, pekerjaan langsung). PPh Final otomatis ditambahkan ke total lalu <strong>disamarkan</strong> ke jumlah tiap uraian saat dicetak — klien hanya melihat total harga pekerjaan.</p>
       <div class="form-grid">
         <div class="field"><label>Tanggal Invoice</label><input type="date" id="invp_tanggal"></div>
@@ -4458,7 +4459,33 @@
       </div>
       <div class="modal-actions">
         <button type="button" class="btn-ghost" data-close-modal>Batal</button>
-        <button type="submit" class="btn-primary">Simpan &amp; Cetak Invoice</button>
+        <button type="submit" class="btn-primary" id="invp_submitBtn">Simpan &amp; Cetak Invoice</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: edit / salin invoice biasa (termin / manual tanpa rincian) -->
+<div class="modal-backdrop" id="invEditModal">
+  <div class="modal" style="max-width:560px;">
+    <div class="modal-head">
+      <h3 id="inve_judul">Edit Invoice</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="invEditForm">
+      <p id="inve_info" class="muted" style="font-size:12px; margin:0 0 10px;"></p>
+      <div class="form-grid">
+        <div class="field"><label>Tanggal Invoice</label><input type="date" id="inve_tanggal"></div>
+        <div class="field"><label>Jumlah (Rp)</label><input type="text" inputmode="numeric" id="inve_jumlah" placeholder="0"></div>
+        <div class="field full"><label>Keterangan</label><input type="text" id="inve_keterangan"></div>
+      </div>
+      <div id="inve_rincianWrap" style="margin-top:10px;">
+        <button type="button" class="btn-ghost" id="inve_rincianBtn">➕ Tambah Rincian Pekerjaan (uraian, volume, foto)</button>
+        <div class="muted" style="font-size:11.5px; margin-top:4px;">Invoice diubah jadi tagihan berrincian — cocok untuk maintenance. Nomor invoice tetap.</div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" data-close-modal>Batal</button>
+        <button type="submit" class="btn-primary" id="inve_submitBtn">Simpan Perubahan</button>
       </div>
     </form>
   </div>
