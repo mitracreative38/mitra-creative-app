@@ -148,6 +148,47 @@ with sync_playwright() as p:
     assert len(bp) == 2 and all(x["wpPajak"] == "cv" for x in bp) and "BP-001" in bp[0]["keterangan"]
     print("Skenario 6 (bukti potong: omzet bruto, PPh terhitung dibayar, saldo tetap) OK")
 
+    # --- 6b. bukti potong PPh Pasal 23 (tidak final) & cegah catat dobel ---
+    setor_okt = page.evaluate("computeRekapPphTahun('2026', 'cv').bulanList[9].disetor")
+    omzet1 = page.evaluate("computeRekapPphTahun('2026', 'cv').totalOmzet")
+    page.click("#spt_buktiPotongBtn")
+    assert page.input_value("#bp_jenis") == "final", "jenis bawaan PPh Final"
+    page.fill("#bp_tanggal", "2026-10-30")
+    page.fill("#bp_masa", "2026-10")
+    page.fill("#bp_klien", "PT Klien Besar")
+    page.fill("#bp_nomor", "260811FP8")
+    page.select_option("#bp_wp", "cv")
+    page.select_option("#bp_jenis", "pph23")
+    page.fill("#bp_jumlah", "89107")
+    page.fill("#bp_dpp", "4455360")
+    page.click("#buktiPotongForm button[type=submit]")
+    page.wait_for_timeout(200)
+    assert page.evaluate("computeRekapPphTahun('2026', 'cv').bulanList[9].disetor") == setor_okt, "PPh 23 tidak mengurangi PPh Final"
+    assert page.evaluate("computeRekapPphTahun('2026', 'cv').totalOmzet") == omzet1 + 89107, "omzet tetap bruto"
+    assert page.evaluate("pph23DipotongTahun('2026', 'cv').total") == 89107
+    k23 = page.evaluate("state.kasUsaha.transactions.find(x => x.kategori === KATEGORI_PPH23_DIPOTONG)")
+    assert k23["pajakMasa"] == "2026-10" and k23["keterangan"].startswith("PPh 23 dipotong PT Klien Besar — bukti potong 260811FP8")
+    # nomor sama tidak tercatat dua kali
+    n0 = page.evaluate("state.kasUsaha.transactions.length")
+    page.click("#spt_buktiPotongBtn")
+    page.fill("#bp_tanggal", "2026-10-30"); page.fill("#bp_masa", "2026-10"); page.fill("#bp_klien", "PT Klien Besar")
+    page.fill("#bp_nomor", "260811FP8"); page.select_option("#bp_jenis", "pph23"); page.fill("#bp_jumlah", "89107")
+    page.click("#buktiPotongForm button[type=submit]")
+    page.wait_for_timeout(200)
+    assert page.evaluate("state.kasUsaha.transactions.length") == n0, "bukti potong dobel ditolak"
+    page.evaluate("closeModals()")
+    page.evaluate("() => { showPage('laporan'); showSubtab('lk', 'pajak'); renderPajakSpt(); }")
+    assert "PPh Pasal 23 dipotong klien" in page.inner_text("#spt_badanRows")
+    assert "membetulkan bukti potong" in page.inner_text("#spt_badanPanduan")
+    rr = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'tarif_umum', true, 'cv')")
+    assert rr["pph23Dipotong"] == 89107
+    b23 = [b for b in rr["baris"] if b["label"].startswith("PPh Pasal 23")]
+    assert b23 and b23[0]["positif"] == 89107, b23
+    ns = page.evaluate("computeNeracaSaldo('2026-01-01', '2026-12-31')")
+    assert any(r["akun"]["kode"] == "6-106" and r["saldoAkhir"] == 89107 for r in ns["rows"]) and ns["seimbang"]
+    assert "PPh Pasal 23 dipotong klien" in page.evaluate("buildRekapPajakTahunanPrintHtml('2026')")
+    print("Skenario 6b (bukti potong PPh 23: omzet bruto, tidak mengurangi PPh Final, anti dobel, LR/buku besar/SPT) OK")
+
     # --- 7. laba rugi per cakupan ---
     g = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'final', true, 'gabungan')")
     c = page.evaluate("computeLabaRugiRinci('2026-01-01', '2026-12-31', 'final', true, 'cv')")

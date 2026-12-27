@@ -3551,7 +3551,7 @@
       <button class="modal-close" data-close-modal>&times;</button>
     </div>
     <form id="buktiPotongForm">
-      <p class="muted" style="font-size:12px; margin-top:0;">Bila klien memotong PPh saat membayar, uang yang masuk ke rekening sudah berkurang. Mencatat bukti potong di sini akan: (1) menambah omzet sebesar potongan (supaya omzet tetap bruto), dan (2) mencatat potongan itu sebagai PPh Final yang <strong>sudah dibayar</strong> untuk masanya. Saldo kas tidak berubah.</p>
+      <p class="muted" style="font-size:12px; margin-top:0;">Bila klien memotong PPh saat membayar, uang yang masuk ke rekening sudah berkurang. Mencatat bukti potong di sini akan: (1) menambah omzet sebesar potongan (supaya omzet tetap bruto), dan (2) mencatat potongan itu sebagai PPh Final yang <strong>sudah dibayar</strong> untuk masanya. Saldo kas tidak berubah. Bila bukti potongnya <strong>PPh Pasal 23</strong> (tidak final), potongan dicatat terpisah — tidak mengurangi PPh Final 0,5% yang harus disetor.</p>
       <div class="form-grid">
         <div class="field"><label>Tanggal bukti potong</label><input type="date" id="bp_tanggal" required></div>
         <div class="field"><label>Masa pajak</label><input type="month" id="bp_masa" required></div>
@@ -3559,6 +3559,9 @@
         <div class="field"><label>Nomor bukti potong</label><input type="text" id="bp_nomor" placeholder="opsional"></div>
         <div class="field"><label>Atas NPWP</label>
           <select id="bp_wp"><option value="cv">CV Mitra Creative (NPWP badan)</option><option value="pribadi">Pribadi owner (NPWP pribadi)</option></select>
+        </div>
+        <div class="field"><label>Jenis PPh (lihat B.2 di bukti potong)</label>
+          <select id="bp_jenis"><option value="final">PPh Final 0,5% — Pasal 4 ayat 2 (PP 55)</option><option value="pph23">PPh Pasal 23 — tidak final (mis. tarif 2%)</option></select>
         </div>
         <div class="field"><label>PPh yang dipotong (Rp)</label><input type="text" inputmode="numeric" id="bp_jumlah" required placeholder="0"></div>
         <div class="field full"><label>Dasar pemotongan (DPP) — opsional</label><input type="text" inputmode="numeric" id="bp_dpp" placeholder="mis. nilai jasa yang dipotong klien"></div>
