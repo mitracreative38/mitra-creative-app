@@ -3095,6 +3095,31 @@ function buildKpiBulananHtml(mulai, selesai, namaBulan) {
     </table>
   `;
 }
+["bb_akun", "bb_mulai", "bb_selesai"].forEach(id => document.getElementById(id).addEventListener("change", renderBukuBesar));
+document.getElementById("bb_cari").addEventListener("input", renderBukuBesar);
+document.getElementById("bb_neracaSaldoTable").addEventListener("click", e => {
+  const a = e.target.closest("[data-bb-akun]");
+  if (!a) return;
+  e.preventDefault();
+  document.getElementById("bb_akun").value = a.dataset.bbAkun;
+  renderBukuBesar();
+  document.getElementById("bb_table").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+document.getElementById("bb_printBtn").addEventListener("click", () => {
+  const [mulai, selesai] = bbPeriode();
+  document.getElementById("printArea").innerHTML = buildBukuBesarPrintHtml(mulai, selesai);
+  cetakPrintArea();
+});
+document.getElementById("bb_excelBtn").addEventListener("click", () => {
+  if (typeof XLSX === "undefined") {
+    alert("Gagal memuat pustaka Excel (XLSX). Pastikan koneksi internet aktif saat pertama kali memakai fitur ini.");
+    return;
+  }
+  const [mulai, selesai] = bbPeriode();
+  const wb = XLSX.utils.book_new();
+  bukuBesarXlsxSheets(wb, mulai, selesai);
+  XLSX.writeFile(wb, `buku-besar-${mulai}_${selesai}.xlsx`);
+});
 document.getElementById("tb_printBtn").addEventListener("click", () => {
   document.getElementById("printArea").innerHTML = buildTutupBukuPrintHtml(tbBulanTerpilih());
   cetakPrintArea();
@@ -8955,6 +8980,241 @@ function computeNeraca(tanggal) {
   const modalPemilik = totalAset - totalKewajiban;
   return { saldoKas, piutangUsaha, nilaiStok, piutangKaryawan, asetTetapNilaiBuku, totalAset, utangUsaha, utangBank, totalKewajiban, modalPemilik };
 }
+// ===== Buku Besar (General Ledger) =====
+// Disusun dari transaksi Kas Perusahaan secara berpasangan (double entry):
+// Masuk  -> Debit Kas & Bank, Kredit akun kategori
+// Keluar -> Debit akun kategori, Kredit Kas & Bank
+// Aturan status sama dengan saldo kas (kasSummary): Masuk hanya yang lunas,
+// Keluar selain "menunggu persetujuan", nilai Keluar negatif diabaikan.
+const BB_AKUN_KAS = { kode: "1-101", nama: "Kas & Bank (Kas Perusahaan)", normal: "D" };
+const BB_AKUN_UTANG_BANK = { kode: "2-101", nama: "Utang Pinjaman Bank", normal: "K" };
+// Penyeimbang saldo pembukaan: saldo awal kas & pinjaman yang cair sebelum
+// pembukuan di aplikasi dimulai (bukan pendapatan, bukan beban).
+const BB_AKUN_MODAL_AWAL = { kode: "3-001", nama: "Modal Awal / Saldo Pembukaan", normal: "K" };
+// Laba (rugi) & prive tahun-tahun lalu yang sudah "ditutup" tiap akhir tahun.
+const BB_AKUN_LABA_DITAHAN = { kode: "3-301", nama: "Laba Ditahan (tahun-tahun lalu, setelah prive)", normal: "K" };
+const BB_TANGGAL_PEMBUKAAN = "0000-00-00";
+const BB_AKUN_TETAP = {
+  [KATEGORI_PEMBELIAN_ASET]: { kode: "1-201", nama: "Aset Tetap (harga perolehan)", normal: "D" },
+  [KATEGORI_PINJAMAN_CAIR]: BB_AKUN_UTANG_BANK,
+  [KATEGORI_PINJAMAN_POKOK]: BB_AKUN_UTANG_BANK,
+  [KATEGORI_SETORAN_MODAL]: { kode: "3-101", nama: "Modal Disetor Owner", normal: "K" },
+  [KATEGORI_PRIVE_USAHA]: { kode: "3-201", nama: "Prive Owner", normal: "D" },
+  "Pendapatan Jasa": { kode: "4-101", nama: "Pendapatan Jasa", normal: "K" },
+  "Pendapatan Sewa Aset": { kode: "4-102", nama: "Pendapatan Sewa Aset", normal: "K" },
+  "Pendapatan Lain-lain": { kode: "4-103", nama: "Pendapatan Lain-lain", normal: "K" },
+  "Pengembalian Dana/Non-Pendapatan": { kode: "4-104", nama: "Pengembalian Dana (bukan pendapatan)", normal: "K" },
+  [KATEGORI_REFUND_KLIEN]: { kode: "4-901", nama: "Refund ke Klien (pengurang pendapatan)", normal: "D" },
+  "Biaya Bahan": { kode: "5-101", nama: "Beban Bahan / Material", normal: "D" },
+  "Biaya Upah/Tenaga": { kode: "5-102", nama: "Beban Upah Tenaga Kerja", normal: "D" },
+  "Biaya Subkontraktor": { kode: "5-103", nama: "Beban Subkontraktor", normal: "D" },
+  "Biaya Alat": { kode: "5-104", nama: "Beban Sewa/Pemakaian Alat", normal: "D" },
+  "Biaya Operasional": { kode: "6-101", nama: "Beban Operasional", normal: "D" },
+  "Biaya Transport": { kode: "6-102", nama: "Beban Transport & BBM", normal: "D" },
+  "Biaya Perizinan & Sertifikasi": { kode: "6-103", nama: "Beban Perizinan & Sertifikasi", normal: "D" },
+  "Biaya Lain-lain": { kode: "6-104", nama: "Beban Lain-lain", normal: "D" },
+  "Pajak PPh Final": { kode: "6-105", nama: "Beban PPh Final", normal: "D" },
+  [KATEGORI_PINJAMAN_BUNGA]: { kode: "7-101", nama: "Beban Bunga Pinjaman", normal: "D" },
+  [KATEGORI_BEBAN_LUAR_BIASA]: { kode: "7-201", nama: "Beban Luar Biasa (Musibah)", normal: "D" }
+};
+function bbAkunKategori(kategori, tipe) {
+  if (BB_AKUN_TETAP[kategori]) return BB_AKUN_TETAP[kategori];
+  const nama = kategori || "(tanpa kategori)";
+  return tipe === "Masuk" ? { kode: "4-999", nama: `Penerimaan lain: ${nama}`, normal: "K" } : { kode: "6-999", nama: `Beban lain: ${nama}`, normal: "D" };
+}
+// Akun laba rugi & prive "ditutup" tiap akhir tahun: saldo awalnya dihitung
+// sejak 1 Januari tahun periode, bukan sejak awal pembukuan.
+function bbAkunTahunan(kode) { return /^[4567]/.test(kode) || kode === "3-201"; }
+function bbTxnBerlaku(t) {
+  const st = t.status || "lunas";
+  if (t.tipe === "Masuk") return st === "lunas" && (t.jumlah || 0) > 0;
+  return st !== "menunggu_persetujuan" && (t.jumlah || 0) > 0;
+}
+// Semua posting (2 baris per transaksi), urut tanggal.
+function bbPosting() {
+  const out = [];
+  const saldoAwalKas = state.kasUsaha.saldoAwal || 0;
+  if (saldoAwalKas) {
+    const ket = "Saldo awal Kas Perusahaan (saldo pembukaan)";
+    out.push({ t: { id: "~awal-kas" }, tanggal: BB_TANGGAL_PEMBUKAAN, akun: BB_AKUN_KAS, lawan: BB_AKUN_MODAL_AWAL, debit: Math.max(0, saldoAwalKas), kredit: Math.max(0, -saldoAwalKas), ket });
+    out.push({ t: { id: "~awal-kas" }, tanggal: BB_TANGGAL_PEMBUKAAN, akun: BB_AKUN_MODAL_AWAL, lawan: BB_AKUN_KAS, debit: Math.max(0, -saldoAwalKas), kredit: Math.max(0, saldoAwalKas), ket });
+  }
+  // Pinjaman yang pencairannya tidak tercatat sebagai Kas Masuk (cair sebelum
+  // pembukuan di aplikasi, atau langsung dipakai beli aset) -> pokoknya
+  // dicatat sebagai saldo pembukaan utang pada tanggal akad.
+  const cair = state.kasUsaha.transactions.filter(t => t.kategori === KATEGORI_PINJAMAN_CAIR && t.tipe === "Masuk" && bbTxnBerlaku(t));
+  const terpakai = new Set();
+  (state.pinjamanBank || []).forEach(p => {
+    if (!(p.pokok > 0)) return;
+    let ada = cair.find(t => t.sumberPinjamanId === p.id);
+    if (!ada) {
+      const tgl = new Date(p.tanggal || "2000-01-01").getTime();
+      ada = cair.find(t => !t.sumberPinjamanId && !terpakai.has(t.id) && Math.abs((t.jumlah || 0) - p.pokok) < 1 &&
+        Math.abs(new Date(t.tanggal).getTime() - tgl) <= 31 * 864e5);
+    }
+    if (ada) { terpakai.add(ada.id); return; }
+    const ket = `Saldo pinjaman ${p.nama || ""} (pencairan tidak lewat Kas Perusahaan)`.replace("  ", " ");
+    const tanggal = p.tanggal || BB_TANGGAL_PEMBUKAAN;
+    out.push({ t: { id: "~pj-" + p.id }, tanggal, akun: BB_AKUN_MODAL_AWAL, lawan: BB_AKUN_UTANG_BANK, debit: p.pokok, kredit: 0, ket });
+    out.push({ t: { id: "~pj-" + p.id }, tanggal, akun: BB_AKUN_UTANG_BANK, lawan: BB_AKUN_MODAL_AWAL, debit: 0, kredit: p.pokok, ket });
+  });
+  state.kasUsaha.transactions.filter(bbTxnBerlaku).forEach(t => {
+    const lawan = bbAkunKategori(t.kategori, t.tipe);
+    const jml = t.jumlah || 0;
+    const ket = [t.keterangan, t.extra].filter(Boolean).join(" — ");
+    if (t.tipe === "Masuk") {
+      out.push({ t, tanggal: t.tanggal, akun: BB_AKUN_KAS, lawan, debit: jml, kredit: 0, ket });
+      out.push({ t, tanggal: t.tanggal, akun: lawan, lawan: BB_AKUN_KAS, debit: 0, kredit: jml, ket });
+    } else {
+      out.push({ t, tanggal: t.tanggal, akun: lawan, lawan: BB_AKUN_KAS, debit: jml, kredit: 0, ket });
+      out.push({ t, tanggal: t.tanggal, akun: BB_AKUN_KAS, lawan, debit: 0, kredit: jml, ket });
+    }
+  });
+  return out.sort((a, b) => (a.tanggal || "").localeCompare(b.tanggal || "") || (a.t.id || "").localeCompare(b.t.id || ""));
+}
+function bbDaftarAkun(posting) {
+  const peta = new Map([[BB_AKUN_KAS.kode + BB_AKUN_KAS.nama, BB_AKUN_KAS]]);
+  posting.forEach(p => peta.set(p.akun.kode + p.akun.nama, p.akun));
+  return [...peta.values()].sort((a, b) => a.kode.localeCompare(b.kode) || a.nama.localeCompare(b.nama));
+}
+function bbKunci(a) { return a.kode + "|" + a.nama; }
+// Buku besar satu akun: saldo awal, baris mutasi dengan saldo berjalan, saldo akhir.
+function computeBukuBesarAkun(akun, mulai, selesai, cari, posting) {
+  posting = posting || bbPosting();
+  const kunci = bbKunci(akun);
+  const awalTahun = `${(mulai || hariIniIso()).slice(0, 4)}-01-01`;
+  const tanda = akun.normal === "D" ? 1 : -1;
+  const milik = posting.filter(p => bbKunci(p.akun) === kunci);
+  let saldoAwal = 0;
+  milik.filter(p => p.tanggal < mulai && (!bbAkunTahunan(akun.kode) || p.tanggal >= awalTahun))
+    .forEach(p => { saldoAwal += tanda * (p.debit - p.kredit); });
+  const q = (cari || "").trim().toLowerCase();
+  let saldo = saldoAwal, debit = 0, kredit = 0;
+  const baris = [];
+  milik.filter(p => p.tanggal >= mulai && p.tanggal <= selesai).forEach(p => {
+    saldo += tanda * (p.debit - p.kredit);
+    debit += p.debit; kredit += p.kredit;
+    if (q && !(`${p.ket} ${p.lawan.nama} ${p.t.kategori || ""}`.toLowerCase().includes(q))) return;
+    baris.push({ ...p, saldo });
+  });
+  return { akun, saldoAwal, debit, kredit, saldoAkhir: saldo, baris };
+}
+function computeNeracaSaldo(mulai, selesai) {
+  const posting = bbPosting();
+  const akunList = bbDaftarAkun(posting);
+  const rows = akunList.map(a => {
+    const r = computeBukuBesarAkun(a, mulai, selesai, "", posting);
+    return { akun: a, saldoAwal: r.saldoAwal, debit: r.debit, kredit: r.kredit, saldoAkhir: r.saldoAkhir };
+  }).filter(r => r.saldoAwal || r.debit || r.kredit);
+  // Akun laba rugi & prive mulai nol tiap 1 Januari; hasil tahun-tahun lalu
+  // pindah ke Laba Ditahan supaya neraca saldo tetap seimbang.
+  const awalTahun = `${(mulai || hariIniIso()).slice(0, 4)}-01-01`;
+  const labaLalu = posting.filter(p => p.tanggal < awalTahun && bbAkunTahunan(p.akun.kode)).reduce((s, p) => s + p.kredit - p.debit, 0);
+  if (Math.abs(labaLalu) >= 1) {
+    const i = rows.findIndex(r => r.akun.kode > BB_AKUN_LABA_DITAHAN.kode);
+    rows.splice(i < 0 ? rows.length : i, 0, { akun: BB_AKUN_LABA_DITAHAN, saldoAwal: labaLalu, debit: 0, kredit: 0, saldoAkhir: labaLalu, sintetis: true });
+  }
+  const totalDebit = rows.reduce((s, r) => s + r.debit, 0);
+  const totalKredit = rows.reduce((s, r) => s + r.kredit, 0);
+  // Uji keseimbangan yang sesungguhnya: saldo akhir sisi debit = sisi kredit.
+  let saldoSisiDebit = 0, saldoSisiKredit = 0;
+  rows.forEach(r => {
+    const net = r.akun.normal === "D" ? r.saldoAkhir : -r.saldoAkhir;
+    if (net >= 0) saldoSisiDebit += net; else saldoSisiKredit -= net;
+  });
+  const seimbang = Math.abs(totalDebit - totalKredit) < 1 && Math.abs(saldoSisiDebit - saldoSisiKredit) < 1;
+  const utang = rows.find(r => r.akun.kode === BB_AKUN_UTANG_BANK.kode);
+  const peringatan = [];
+  if (utang && utang.saldoAkhir < -0.5) peringatan.push(`Saldo Utang Pinjaman Bank minus ${rupiah(-utang.saldoAkhir)}: angsuran pokok sudah dibayar tetapi data pinjamannya (pokok awal) belum diisi di menu Pinjaman Bank. Isi data pinjamannya supaya saldo utang benar.`);
+  return { rows, totalDebit, totalKredit, saldoSisiDebit, saldoSisiKredit, seimbang, peringatan, akunList, posting };
+}
+function bbPeriode() {
+  const m = document.getElementById("bb_mulai"), s2 = document.getElementById("bb_selesai");
+  if (!m.value) m.value = `${hariIniIso().slice(0, 4)}-01-01`;
+  if (!s2.value) s2.value = hariIniIso();
+  return [m.value, s2.value];
+}
+function renderBukuBesar() {
+  const sel = document.getElementById("bb_akun");
+  if (!sel) return;
+  const [mulai, selesai] = bbPeriode();
+  const ns = computeNeracaSaldo(mulai, selesai);
+  const pilihan = sel.value || bbKunci(BB_AKUN_KAS);
+  sel.innerHTML = ns.akunList.map(a => `<option value="${escapeHtml(bbKunci(a))}">${escapeHtml(a.kode)} · ${escapeHtml(a.nama)}</option>`).join("");
+  sel.value = ns.akunList.some(a => bbKunci(a) === pilihan) ? pilihan : bbKunci(BB_AKUN_KAS);
+  const akun = ns.akunList.find(a => bbKunci(a) === sel.value) || BB_AKUN_KAS;
+  const r = computeBukuBesarAkun(akun, mulai, selesai, document.getElementById("bb_cari").value, ns.posting);
+  document.getElementById("bb_judul").textContent = `${akun.kode} · ${akun.nama} — ${formatTanggal(mulai)} s.d. ${formatTanggal(selesai)}`;
+  document.getElementById("bb_ringkas").innerHTML = `
+    <div class="summary-row"><span>Saldo awal</span><strong>${rupiahLr(r.saldoAwal)}</strong></div>
+    <div class="summary-row"><span>Total debit / kredit periode</span><strong>${rupiah(r.debit)} / ${rupiah(r.kredit)}</strong></div>
+    <div class="summary-row total"><span>Saldo akhir (${akun.normal === "D" ? "saldo normal debit" : "saldo normal kredit"})</span><strong>${rupiahLr(r.saldoAkhir)}</strong></div>`;
+  const tbody = document.querySelector("#bb_table tbody");
+  tbody.innerHTML = `<tr style="font-weight:600;"><td>${formatTanggal(mulai)}</td><td colspan="4">Saldo awal</td><td class="num">${rupiahLr(r.saldoAwal)}</td></tr>` +
+    (r.baris.length ? r.baris.map(b => `<tr>
+      <td>${b.tanggal === BB_TANGGAL_PEMBUKAAN ? "Pembukaan" : formatTanggal(b.tanggal)}</td><td>${escapeHtml(b.ket || "-")}</td><td class="muted" style="font-size:12px;">${escapeHtml(b.lawan.kode)} ${escapeHtml(b.lawan.nama)}</td>
+      <td class="num">${b.debit ? rupiah(b.debit) : ""}</td><td class="num">${b.kredit ? rupiah(b.kredit) : ""}</td><td class="num">${rupiahLr(b.saldo)}</td></tr>`).join("")
+      : '<tr class="empty-row"><td colspan="6">Tidak ada transaksi pada periode / pencarian ini</td></tr>') +
+    `<tr style="font-weight:700;"><td colspan="3">Total periode &amp; saldo akhir</td><td class="num">${rupiah(r.debit)}</td><td class="num">${rupiah(r.kredit)}</td><td class="num">${rupiahLr(r.saldoAkhir)}</td></tr>`;
+  document.querySelector("#bb_neracaSaldoTable tbody").innerHTML = ns.rows.map(x => `<tr>
+      <td>${escapeHtml(x.akun.kode)}</td><td>${x.sintetis ? escapeHtml(x.akun.nama) : `<a href="#" data-bb-akun="${escapeHtml(bbKunci(x.akun))}">${escapeHtml(x.akun.nama)}</a>`}</td>
+      <td class="num">${rupiahLr(x.saldoAwal)}</td><td class="num">${rupiah(x.debit)}</td><td class="num">${rupiah(x.kredit)}</td><td class="num">${rupiahLr(x.saldoAkhir)}</td></tr>`).join("") +
+    `<tr style="font-weight:700;"><td colspan="3">Total mutasi</td><td class="num">${rupiah(ns.totalDebit)}</td><td class="num">${rupiah(ns.totalKredit)}</td><td></td></tr>
+     <tr style="font-weight:700;"><td colspan="3">Saldo akhir sisi debit / sisi kredit</td><td class="num">${rupiah(ns.saldoSisiDebit)}</td><td class="num">${rupiah(ns.saldoSisiKredit)}</td>
+      <td>${ns.seimbang ? '<span class="badge badge-lunas">Seimbang ✓</span>' : '<span class="badge badge-pending">Tidak seimbang</span>'}</td></tr>`;
+  const warnEl = document.getElementById("bb_peringatan");
+  warnEl.style.display = ns.peringatan.length ? "block" : "none";
+  warnEl.innerHTML = ns.peringatan.map(escapeHtml).join("<br>");
+}
+function buildBukuBesarPrintHtml(mulai, selesai) {
+  const ns = computeNeracaSaldo(mulai, selesai);
+  const blok = ns.rows.filter(x => !x.sintetis).map(x => {
+    const r = computeBukuBesarAkun(x.akun, mulai, selesai, "", ns.posting);
+    return `<p class="doc-p" style="font-weight:700; margin:12px 0 4px;">${escapeHtml(x.akun.kode)} · ${escapeHtml(x.akun.nama)}</p>
+      <table class="doc-items" style="font-size:10px; margin-bottom:6px;">
+        <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Akun Lawan</th><th class="r">Debit</th><th class="r">Kredit</th><th class="r">Saldo</th></tr></thead>
+        <tbody><tr><td>${formatTanggal(mulai)}</td><td colspan="4"><em>Saldo awal</em></td><td class="r">${rupiahLr(r.saldoAwal)}</td></tr>
+        ${r.baris.map(b => `<tr><td>${formatTanggal(b.tanggal)}</td><td>${escapeHtml((b.ket || "-").slice(0, 90))}</td><td>${escapeHtml(b.lawan.kode)}</td><td class="r">${b.debit ? rupiah(b.debit) : ""}</td><td class="r">${b.kredit ? rupiah(b.kredit) : ""}</td><td class="r">${rupiahLr(b.saldo)}</td></tr>`).join("")}
+        <tr style="font-weight:700;"><td colspan="3">Total &amp; saldo akhir</td><td class="r">${rupiah(r.debit)}</td><td class="r">${rupiah(r.kredit)}</td><td class="r">${rupiahLr(r.saldoAkhir)}</td></tr></tbody>
+      </table>`;
+  }).join("");
+  return `
+    <div class="letterhead">
+      <div class="letterhead-logo">${LOGO_SVG}</div>
+      <div class="letterhead-text">
+        <div class="lh-name">${escapeHtml(state.company || "CV. Mitra Creative")}</div>
+        <div class="lh-tagline">CONTRACTOR SIPIL • ADVERTISING • KONSTRUKSI • PENGADAAN BARANG DAN JASA</div>
+        <div class="lh-address">${escapeHtml(state.alamat || COMPANY_ADDRESS)} • ${escapeHtml(state.telepon || COMPANY_PHONE)}</div>
+      </div>
+    </div>
+    <div class="letterhead-rule"></div>
+    <h3 style="text-align:center; margin:6px 0 2px; letter-spacing:.5px;">BUKU BESAR</h3>
+    <p style="text-align:center; margin:0 0 12px; font-size:12px;">Periode ${formatTanggal(mulai)} s.d. ${formatTanggal(selesai)} · basis kas, disusun otomatis dari Kas Perusahaan</p>
+    <p class="doc-p" style="font-weight:700; margin-bottom:4px;">Neraca Saldo</p>
+    <table class="doc-items" style="font-size:10.5px; margin-bottom:10px;">
+      <thead><tr><th>Kode</th><th>Akun</th><th class="r">Saldo Awal</th><th class="r">Debit</th><th class="r">Kredit</th><th class="r">Saldo Akhir</th></tr></thead>
+      <tbody>${ns.rows.map(x => `<tr><td>${escapeHtml(x.akun.kode)}</td><td>${escapeHtml(x.akun.nama)}</td><td class="r">${rupiahLr(x.saldoAwal)}</td><td class="r">${rupiah(x.debit)}</td><td class="r">${rupiah(x.kredit)}</td><td class="r">${rupiahLr(x.saldoAkhir)}</td></tr>`).join("")}
+        <tr style="font-weight:700;"><td colspan="3">Total mutasi</td><td class="r">${rupiah(ns.totalDebit)}</td><td class="r">${rupiah(ns.totalKredit)}</td><td></td></tr>
+        <tr style="font-weight:700;"><td colspan="3">Saldo akhir sisi debit / kredit</td><td class="r">${rupiah(ns.saldoSisiDebit)}</td><td class="r">${rupiah(ns.saldoSisiKredit)}</td><td class="r">${ns.seimbang ? "Seimbang" : "TIDAK SEIMBANG"}</td></tr></tbody>
+    </table>
+    ${blok}`;
+}
+function bukuBesarXlsxSheets(wb, mulai, selesai) {
+  const ns = computeNeracaSaldo(mulai, selesai);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+    ...ns.rows.map(x => ({ Kode: x.akun.kode, Akun: x.akun.nama, "Saldo Awal": x.saldoAwal, Debit: x.debit, Kredit: x.kredit, "Saldo Akhir": x.saldoAkhir })),
+    { Kode: "", Akun: "TOTAL MUTASI", "Saldo Awal": null, Debit: ns.totalDebit, Kredit: ns.totalKredit, "Saldo Akhir": null },
+    { Kode: "", Akun: "SALDO AKHIR SISI DEBIT / KREDIT", "Saldo Awal": null, Debit: ns.saldoSisiDebit, Kredit: ns.saldoSisiKredit, "Saldo Akhir": ns.seimbang ? "Seimbang" : "Tidak seimbang" }
+  ]), "Neraca Saldo");
+  const baris = [];
+  ns.rows.filter(x => !x.sintetis).forEach(x => {
+    const r = computeBukuBesarAkun(x.akun, mulai, selesai, "", ns.posting);
+    baris.push({ Kode: x.akun.kode, Akun: x.akun.nama, Tanggal: mulai, Keterangan: "Saldo awal", "Akun Lawan": "", Debit: null, Kredit: null, Saldo: r.saldoAwal });
+    r.baris.forEach(b => baris.push({ Kode: x.akun.kode, Akun: x.akun.nama, Tanggal: b.tanggal, Keterangan: b.ket, "Akun Lawan": `${b.lawan.kode} ${b.lawan.nama}`, Debit: b.debit || null, Kredit: b.kredit || null, Saldo: b.saldo }));
+    baris.push({ Kode: x.akun.kode, Akun: x.akun.nama, Tanggal: selesai, Keterangan: "Total & saldo akhir", "Akun Lawan": "", Debit: r.debit, Kredit: r.kredit, Saldo: r.saldoAkhir });
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(baris), "Buku Besar");
+}
 function renderLabaRugi() {
   const mulaiInput = document.getElementById("lr_mulai");
   const selesaiInput = document.getElementById("lr_selesai");
@@ -9901,6 +10161,7 @@ document.getElementById("lk_exportExcelBtn").addEventListener("click", () => {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(
     forecast.buckets.map(b => ({ Periode: `${b.label} (${b.mulai} - ${b.selesai})`, "Perkiraan Masuk": b.masuk, "Perkiraan Keluar": b.keluar, "Perkiraan Saldo Akhir": b.saldoAkhir }))
   ), "Proyeksi Arus Kas");
+  bukuBesarXlsxSheets(wb, mulai, selesai);
   XLSX.writeFile(wb, `laporan-keuangan-${mulai}_${selesai}.xlsx`);
 });
 
@@ -11254,6 +11515,7 @@ function showSubtab(pagePrefix, name) {
   if (pagePrefix === "lk") {
     if (name === "labarugi") renderLabaRugi();
     if (name === "neraca") renderNeraca();
+    if (name === "bukubesar") renderBukuBesar();
     if (name === "proyeksi") renderProyeksiArusKas();
     if (name === "tutupbuku") renderTutupBuku();
     if (name === "pajak") renderPajakSpt();
@@ -17988,6 +18250,7 @@ function renderAll() {
   { const activeLkSubtab = document.querySelector('.subtab-item[data-subtab-page="lk"].active');
     const lkName = activeLkSubtab ? activeLkSubtab.dataset.subtab : "labarugi";
     if (lkName === "neraca") renderNeraca();
+    else if (lkName === "bukubesar") renderBukuBesar();
     else if (lkName === "proyeksi") renderProyeksiArusKas();
     else if (lkName === "tutupbuku") renderTutupBuku();
     else if (lkName === "pajak") renderPajakSpt();
