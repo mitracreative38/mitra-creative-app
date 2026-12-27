@@ -4700,7 +4700,7 @@ function computePemeriksaanIntegrasi() {
   // 12c. Kategori Kas Perusahaan di luar daftar baku: tidak terbaca benar
   // oleh Anggaran, Margin Proyek & ringkasan laporan.
   const katBaku = new Set(KATEGORI_USAHA.concat([KATEGORI_PINJAMAN_CAIR, KATEGORI_PINJAMAN_POKOK, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA, KATEGORI_SETORAN_MODAL,
-    KATEGORI_PINJAMAN_BUNGA, "Pajak PPh Final", "Pengembalian Dana/Non-Pendapatan"]));
+    KATEGORI_PINJAMAN_BUNGA, "Pajak PPh Final", KATEGORI_PPH23_DIPOTONG, "Pengembalian Dana/Non-Pendapatan"]));
   const katAsing = state.kasUsaha.transactions.filter(t => t.kategori && !katBaku.has(t.kategori));
   if (katAsing.length) {
     const namaKat = [...new Set(katAsing.map(t => t.kategori))];
@@ -8559,6 +8559,19 @@ function computePenyusutanPeriode(mulai, selesai) {
 // penyusutan Aset Tetap, sehingga "Laba bersih basis kas" di sini selalu
 // sama dengan angka di Dashboard/KPI/Tutup Buku/SPT.
 const KATEGORI_PAJAK_PPH_FINAL_LR = "Pajak PPh Final";
+// PPh Pasal 23 (2%, TIDAK final) yang dipotong klien lewat bukti potong.
+// Bukan pelunasan PPh Final 0,5%: tidak mengurangi PPh Final terutang.
+// Bagi CV/pribadi pengguna PP 55 potongan ini "pajak yang seharusnya tidak
+// terutang" -> minta klien membetulkan bukti potong ke PPh Final 0,5%
+// (kode 28-423-01) memakai Surat Keterangan PP 55, atau ajukan pengembalian
+// ke KPP. Dicatat lewat tombol 🧾 (Masuk penambah omzet + Keluar kategori ini).
+const KATEGORI_PPH23_DIPOTONG = "PPh 23 Dipotong Klien";
+function pph23DipotongTahun(tahun, wp) {
+  const rows = state.kasUsaha.transactions.filter(t => t.tipe === "Keluar" && t.kategori === KATEGORI_PPH23_DIPOTONG &&
+    (t.status || "lunas") !== "menunggu_persetujuan" && (t.pajakMasa || t.tanggal || "").startsWith(String(tahun)) &&
+    (!wp || wpPajakTxn(t) === wp));
+  return { rows, total: rows.reduce((x, t) => x + Math.max(0, t.jumlah || 0), 0) };
+}
 const NAMA_BULAN_ID_LR = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 const LR_PENDAPATAN_LAIN = new Set(["Pendapatan Lain-lain", "Pengembalian Dana/Non-Pendapatan"]);
 const LR_BEBAN_POKOK = ["Biaya Bahan", "Biaya Upah/Tenaga", "Biaya Subkontraktor", "Biaya Alat"];
@@ -8574,6 +8587,7 @@ const LR_LABEL = {
   "Biaya Lain-lain": "Biaya lain-lain",
   "Biaya Perizinan & Sertifikasi": "Perizinan & sertifikasi usaha (SBU, SKK, NIB, dll.)",
   "Pajak PPh Final": "Beban PPh Final 0,5% (PP 55/2022)",
+  [KATEGORI_PPH23_DIPOTONG]: "PPh Pasal 23 dipotong klien (bisa diminta kembali ke KPP / dibetulkan klien)",
   "Pendapatan Lain-lain": "Pendapatan lain-lain",
   "Pengembalian Dana/Non-Pendapatan": "Pengembalian dana (bukan pendapatan)",
   "Beban Bunga Pinjaman": "Beban bunga pinjaman bank"
@@ -8670,7 +8684,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
       return;
     }
     const j = Math.max(0, t.jumlah || 0);
-    if (k === KATEGORI_PAJAK_PPH_FINAL_LR || k === KATEGORI_REFUND_KLIEN) { if (milikCakupan) keluar[k] = (keluar[k] || 0) + j; return; }
+    if (k === KATEGORI_PAJAK_PPH_FINAL_LR || k === KATEGORI_PPH23_DIPOTONG || k === KATEGORI_REFUND_KLIEN) { if (milikCakupan) keluar[k] = (keluar[k] || 0) + j; return; }
     if (k === "Biaya Operasional" && (t.keterangan || "").toLowerCase().includes(LR_PENYESUAIAN_KATA)) { penyesuaian += j * porsi; return; }
     keluar[k] = (keluar[k] || 0) + j * porsi;
   });
@@ -8725,7 +8739,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   // --- Beban usaha ---
   head("BEBAN USAHA (operasional & administrasi)");
   const katUsahaLain = Object.keys(keluar).filter(k => !LR_BEBAN_POKOK.includes(k) &&
-    !["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", KATEGORI_PAJAK_PPH_FINAL_LR, KATEGORI_PINJAMAN_BUNGA, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA].includes(k)).sort();
+    !["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", KATEGORI_PAJAK_PPH_FINAL_LR, KATEGORI_PPH23_DIPOTONG, KATEGORI_PINJAMAN_BUNGA, KATEGORI_REFUND_KLIEN, KATEGORI_BEBAN_LUAR_BIASA].includes(k)).sort();
   ["Biaya Operasional", "Biaya Transport", "Biaya Lain-lain", ...katUsahaLain].forEach(k => {
     if (keluar[k]) { line(LR_LABEL[k] || k, -keluar[k]); grup("bebanUsaha"); }
   });
@@ -8738,6 +8752,11 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   if (keluar[KATEGORI_PAJAK_PPH_FINAL_LR]) {
     line(LR_LABEL[KATEGORI_PAJAK_PPH_FINAL_LR], -keluar[KATEGORI_PAJAK_PPH_FINAL_LR], {
       koreksi: v => ({ positif: -v, negatif: 0 }), catatan: "PPh tidak dapat dikurangkan (Ps. 9 (1) h UU PPh)" });
+    grup("bebanUsaha");
+  }
+  if (keluar[KATEGORI_PPH23_DIPOTONG]) {
+    line(LR_LABEL[KATEGORI_PPH23_DIPOTONG], -keluar[KATEGORI_PPH23_DIPOTONG], {
+      koreksi: v => ({ positif: -v, negatif: 0 }), catatan: "kredit pajak / pajak yang seharusnya tidak terutang — bukan biaya fiskal" });
     grup("bebanUsaha");
   }
   if (penyusutan || penyusutanFiskal) {
@@ -8788,7 +8807,7 @@ function computeLabaRugiRinci(mulai, selesai, skema, tanpaPembanding, cakupan) {
   return {
     mulai, selesai, skema, cakupan, porsi, baris, pendapatanUsaha, bebanPokok, labaKotor, bebanUsaha, labaUsaha, lainBersih,
     labaBersih, labaBasisKas: labaBersih + penyusutan, penyusutan, penyusutanFiskal, labaFiskal,
-    bunga: keluar[KATEGORI_PINJAMAN_BUNGA] || 0, bebanLuarBiasa: keluar[KATEGORI_BEBAN_LUAR_BIASA] || 0, pphFinalDibayar: keluar[KATEGORI_PAJAK_PPH_FINAL_LR] || 0, penyesuaian,
+    bunga: keluar[KATEGORI_PINJAMAN_BUNGA] || 0, bebanLuarBiasa: keluar[KATEGORI_BEBAN_LUAR_BIASA] || 0, pphFinalDibayar: keluar[KATEGORI_PAJAK_PPH_FINAL_LR] || 0, pph23Dipotong: keluar[KATEGORI_PPH23_DIPOTONG] || 0, penyesuaian,
     omzetPphFinal: omzetCakupan, pphFinalTerutang: pphCakupan, pphRinci: pph,
     labaFiskalUmum, pphUmumEstimasi: estimasiPphBadanUmum(labaFiskalUmum, omzetCakupan * 365 / hari), hari
   };
@@ -9014,6 +9033,7 @@ const BB_AKUN_TETAP = {
   "Biaya Perizinan & Sertifikasi": { kode: "6-103", nama: "Beban Perizinan & Sertifikasi", normal: "D" },
   "Biaya Lain-lain": { kode: "6-104", nama: "Beban Lain-lain", normal: "D" },
   "Pajak PPh Final": { kode: "6-105", nama: "Beban PPh Final", normal: "D" },
+  [KATEGORI_PPH23_DIPOTONG]: { kode: "6-106", nama: "PPh 23 Dipotong Klien (bisa diminta kembali)", normal: "D" },
   [KATEGORI_PINJAMAN_BUNGA]: { kode: "7-101", nama: "Beban Bunga Pinjaman", normal: "D" },
   [KATEGORI_BEBAN_LUAR_BIASA]: { kode: "7-201", nama: "Beban Luar Biasa (Musibah)", normal: "D" }
 };
@@ -9589,7 +9609,7 @@ function simpanPengaturanPajak() {
 }
 function sumberWpPajakTxn(t) {
   if (t.wpPajak === "cv" || t.wpPajak === "pribadi") return { wp: t.wpPajak, sebab: "dipilih di transaksi" };
-  if (t.kategori === "Pajak PPh Final") {
+  if (t.kategori === "Pajak PPh Final" || t.kategori === KATEGORI_PPH23_DIPOTONG) {
     // (refund ke klien mengikuti aturan klien/rekening seperti pendapatan)
     return /pribadi/i.test(`${t.keterangan || ""}`) ? { wp: "pribadi", sebab: "setoran pribadi" } : { wp: "cv", sebab: "setoran PPh (bawaan CV)" };
   }
@@ -9784,12 +9804,14 @@ function renderPajakSpt() {
   const lrCv = computeLabaRugiRinci(`${tahun}-01-01`, `${tahun}-12-31`, skemaPajakLr(), true, "cv");
   const nr = computeNeraca(`${tahun}-12-31`);
   const kurangSetor = Math.max(0, rk.totalTerutang - rk.totalDisetor);
+  const pph23Cv = pph23DipotongTahun(tahun, "cv");
   document.getElementById("spt_badanRows").innerHTML = `
     <div class="summary-row"><span>NPWP Perusahaan</span><strong>${escapeHtml(state.npwp || "— isi di Pengaturan")}</strong></div>
     <div class="summary-row"><span>Peredaran Bruto CV ${tahun} (omzet diterima atas nama CV)</span><strong>${rupiah(rk.totalOmzet)}</strong></div>
     <div class="summary-row"><span>PPh Final 0,5% Terutang</span><strong>${rupiah(rk.totalTerutang)}</strong></div>
     <div class="summary-row"><span>PPh Final Sudah Disetor</span><strong>${rupiah(rk.totalDisetor)}</strong></div>
     ${kurangSetor ? `<div class="summary-row"><span>Kurang Setor (lunasi sebelum lapor SPT)</span><strong class="bad">${rupiah(kurangSetor)}</strong></div>` : ""}
+    ${pph23Cv.total ? `<div class="summary-row"><span>PPh Pasal 23 dipotong klien (${pph23Cv.rows.length} bukti potong, tidak final — tidak mengurangi PPh Final)</span><strong>${rupiah(pph23Cv.total)}</strong></div>` : ""}
     <div class="summary-row"><span>Laba Bersih Komersial CV ${tahun} (biaya bersama dialokasikan ${(lrCv.porsi * 100).toLocaleString("id-ID", { maximumFractionDigits: 1 })}% sesuai porsi omzet)</span><strong>${rupiahLr(lrCv.labaBasisKas)}</strong></div>
     <div class="summary-row"><span>Laba CV setelah Penyusutan Aset Tetap</span><strong>${rupiahLr(lrCv.labaBersih)}</strong></div>
     <div class="summary-row"><span>Posisi 31 Des ${tahun}: Total Aset</span><strong>${rupiah(nr.totalAset)}</strong></div>
@@ -9802,12 +9824,14 @@ function renderPajakSpt() {
     2. Karena seluruh omzet sudah kena PPh final, penghasilan usaha ini <strong>dikeluarkan</strong> dari penghitungan tarif umum — Penghasilan Kena Pajak di Induk 1771 umumnya <strong>NIHIL</strong> (kecuali ada penghasilan lain non-final).<br>
     3. Lampirkan <strong>Laporan Keuangan</strong> (Laba Rugi & Neraca) — cetak dari tab Laba Rugi dengan <strong>Cakupan "CV saja"</strong>, tombol "Cetak Laporan Keuangan", periode 1 Januari–31 Desember ${tahun}.<br>
     3a. Pemasukan yang bukti potongnya memakai <strong>NPWP CV</strong> harus masuk omzet CV (DJP mencocokkan bukti potong dengan SPT) — atur lewat "Aturan klien" di atas, dan catat potongannya dengan tombol 🧾.<br>
+    ${pph23Cv.total ? `3b. Ada <strong>PPh Pasal 23 (2%) ${rupiah(pph23Cv.total)}</strong> yang dipotong klien. Untuk pengguna PPh Final 0,5% ini <strong>bukan</strong> pelunasan PPh Final. Pilihan: (a) minta klien <strong>membetulkan bukti potong</strong> menjadi PPh Final 0,5% (kode objek 28-423-01) dengan Surat Keterangan PP 55 — selisih 1,5% dikembalikan klien; atau (b) ajukan <strong>pengembalian pajak yang seharusnya tidak terutang</strong> ke KPP. Konfirmasikan ke AR KPP/konsultan.<br>` : ""}
     4. Daftar penyusutan ambil dari halaman <strong>Aset Tetap</strong>; daftar utang dari <strong>Utang Usaha & Pinjaman Bank</strong> di Kas Perusahaan.<br>
     5. <strong>Batas waktu</strong>: PPh Final disetor tiap bulan paling lambat tanggal 15 bulan berikutnya (kode 411128-420); SPT Tahunan Badan dilapor paling lambat <strong>30 April</strong>.<br>
     6. Jatah PPh Final 0,5% untuk badan CV maksimal <strong>4 tahun pajak</strong> sejak terdaftar (PP 55/2022) — setelah itu wajib pembukuan & tarif umum. Cek tahun terdaftar NPWP badan Anda.<br>
     <em>Angka di sini basis kas (uang diterima). Rekap per-dokumen (basis tagihan) ada di tab Laba Rugi → "Rekap Pajak (PPN & PPh Final)" sebagai pembanding. Ini alat bantu — keputusan akhir tetap ikuti AR KPP/konsultan pajak Anda.</em>
   `;
   // --- Ringkasan SPT Pribadi Owner (1770) ---
+  const pph23Pr = pph23DipotongTahun(tahun, "pribadi");
   const prive = priveOwnerTahun(tahun);
   const gajiOwnerThn = gajiOwnerPerusahaanTahun(tahun);
   const kurangPribadi = Math.max(0, rkPribadi.totalTerutang - rkPribadi.totalDisetor);
@@ -9815,6 +9839,7 @@ function renderPajakSpt() {
     <div class="summary-row"><span>NPWP Pribadi Owner</span><strong>${escapeHtml(state.npwpOwner || "— isi di Pengaturan")}</strong></div>
     <div class="summary-row"><span>Peredaran Bruto usaha pribadi ${tahun} (invoice atas nama pribadi)</span><strong>${rupiah(rkPribadi.totalOmzet)}</strong></div>
     <div class="summary-row"><span>Tidak kena pajak (omzet s.d. Rp 500 jt)</span><strong>${rupiah(Math.min(rkPribadi.totalOmzet, PTKP_OMZET_PRIBADI))}</strong></div>
+    ${pph23Pr.total ? `<div class="summary-row"><span>PPh Pasal 23 dipotong klien atas NPWP pribadi (tidak final)</span><strong>${rupiah(pph23Pr.total)}</strong></div>` : ""}
     <div class="summary-row"><span>PPh Final 0,5% terutang / sudah disetor</span><strong>${rupiah(rkPribadi.totalTerutang)} / ${rupiah(rkPribadi.totalDisetor)}</strong></div>
     ${kurangPribadi ? `<div class="summary-row"><span>Kurang Setor PPh pribadi (lunasi sebelum lapor SPT)</span><strong class="bad">${rupiah(kurangPribadi)}</strong></div>` : ""}
     <div class="summary-row"><span>Prive/Gaji Owner diterima ${tahun} (catatan Kas Pribadi)</span><strong>${rupiah(prive)}</strong></div>
@@ -9918,6 +9943,7 @@ document.getElementById("spt_buktiPotongBtn").addEventListener("click", () => {
   document.getElementById("bp_masa").value = hari.slice(0, 7);
   ["bp_klien", "bp_nomor", "bp_jumlah", "bp_dpp"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("bp_wp").value = "cv";
+  document.getElementById("bp_jenis").value = "final";
   document.getElementById("buktiPotongModal").classList.add("open");
 });
 document.getElementById("buktiPotongForm").addEventListener("submit", e => {
@@ -9929,15 +9955,19 @@ document.getElementById("buktiPotongForm").addEventListener("submit", e => {
   const wp = document.getElementById("bp_wp").value === "pribadi" ? "pribadi" : "cv";
   const jumlah = parseNumberInput(document.getElementById("bp_jumlah").value);
   const dpp = parseNumberInput(document.getElementById("bp_dpp").value);
+  const pph23 = document.getElementById("bp_jenis").value === "pph23";
   if (!tanggal || !/^\d{4}-\d{2}$/.test(masa) || !klien) { alert("Lengkapi tanggal, masa pajak, dan klien."); return; }
   if (!(jumlah > 0)) { alert("PPh yang dipotong harus lebih dari 0."); return; }
+  if (nomor && state.kasUsaha.transactions.some(t => t.tipe === "Keluar" && (t.keterangan || "").includes(`bukti potong ${nomor}`))) {
+    alert(`Bukti potong nomor ${nomor} sudah pernah dicatat. Tidak dicatat dua kali.`); return;
+  }
   if (guardPeriodeTerkunci(tanggal)) return;
   const label = `${NAMA_BULAN_ID[Number(masa.slice(5)) - 1]} ${masa.slice(0, 4)}`;
-  const ket = `PPh Final dipotong ${klien}${nomor ? ` — bukti potong ${nomor}` : ""}${dpp ? ` (DPP ${rupiah(dpp)})` : ""}`;
+  const ket = `${pph23 ? "PPh 23" : "PPh Final"} dipotong ${klien}${nomor ? ` — bukti potong ${nomor}` : ""}${dpp ? ` (DPP ${rupiah(dpp)})` : ""}`;
   const grup = uid();
   const masuk = { id: uid(), tipe: "Masuk", status: "lunas", tanggal, jumlah, kategori: "Pendapatan Jasa", wpPajak: wp,
     keterangan: `${ket} — penambah omzet bruto (uang diterima sudah dipotong)`, extra: klien, catatan: `bukti-potong:${grup}` };
-  const keluar = { id: uid(), tipe: "Keluar", status: "lunas", tanggal, jumlah, kategori: KATEGORI_PAJAK_PPH_FINAL, pajakMasa: masa, wpPajak: wp,
+  const keluar = { id: uid(), tipe: "Keluar", status: "lunas", tanggal, jumlah, kategori: pph23 ? KATEGORI_PPH23_DIPOTONG : KATEGORI_PAJAK_PPH_FINAL, pajakMasa: masa, wpPajak: wp,
     keterangan: `${ket} — masa ${label}${wp === "pribadi" ? " (pribadi)" : ""}`, extra: klien, catatan: `bukti-potong:${grup}` };
   state.kasUsaha.transactions.push(masuk, keluar);
   mirrorKasUsahaUpsert(masuk, null);
@@ -9945,7 +9975,8 @@ document.getElementById("buktiPotongForm").addEventListener("submit", e => {
   saveState();
   closeModals();
   renderAll();
-  alert(`Bukti potong ${rupiah(jumlah)} dari ${klien} tercatat untuk ${WP_PAJAK_LABEL[wp]} masa ${label}.`);
+  alert(`Bukti potong ${pph23 ? "PPh 23" : "PPh Final"} ${rupiah(jumlah)} dari ${klien} tercatat untuk ${WP_PAJAK_LABEL[wp]} masa ${label}.` +
+    (pph23 ? "\n\nPPh 23 TIDAK mengurangi PPh Final 0,5% yang harus disetor. Minta klien membetulkan bukti potong menjadi PPh Final 0,5% (pakai Surat Keterangan PP 55), atau ajukan pengembalian ke KPP." : ""));
 });
 function buildRekapPajakTahunanPrintHtml(tahun) {
   const rk = computeRekapPphTahun(tahun, "cv");
@@ -9954,6 +9985,7 @@ function buildRekapPajakTahunanPrintHtml(tahun) {
   const nr = computeNeraca(`${tahun}-12-31`);
   const kurangSetor = Math.max(0, rk.totalTerutang - rk.totalDisetor);
   const kurangPribadi = Math.max(0, rp.totalTerutang - rp.totalDisetor);
+  const pph23Cv = pph23DipotongTahun(tahun, "cv");
   const namaBulan = b => NAMA_BULAN_ID[Number(b.masa.slice(5)) - 1];
   return `
     ${invoiceLetterhead("REKAP PAJAK TAHUNAN — PPh FINAL UMKM 0,5%")}
@@ -9975,6 +10007,7 @@ function buildRekapPajakTahunanPrintHtml(tahun) {
       <tr><td>Peredaran Bruto CV ${tahun}</td><td class="r">${rupiah(rk.totalOmzet)}</td></tr>
       <tr><td>PPh Final Terutang / Disetor</td><td class="r">${rupiah(rk.totalTerutang)} / ${rupiah(rk.totalDisetor)}</td></tr>
       ${kurangSetor ? `<tr><td><strong>Kurang Setor CV</strong></td><td class="r"><strong>${rupiah(kurangSetor)}</strong></td></tr>` : ""}
+      ${pph23Cv.total ? `<tr><td>PPh Pasal 23 dipotong klien (${pph23Cv.rows.length} bukti potong, tidak final; minta dibetulkan ke PPh Final / ajukan pengembalian)</td><td class="r">${rupiah(pph23Cv.total)}</td></tr>` : ""}
       <tr><td>Laba Bersih Komersial CV ${tahun} (biaya bersama dialokasikan sesuai porsi omzet)</td><td class="r">${rupiahLr(lrCv.labaBasisKas)}</td></tr>
       <tr><td>Total Aset per 31 Des ${tahun} (gabungan usaha)</td><td class="r">${rupiah(nr.totalAset)}</td></tr>
       <tr><td>Total Kewajiban per 31 Des ${tahun}</td><td class="r">${rupiah(nr.totalKewajiban)}</td></tr>
@@ -10007,6 +10040,13 @@ document.getElementById("spt_exportCsv").addEventListener("click", () => {
     lines.push(["Total", rk.totalOmzet, rk.totalKenaPajak, rk.totalTerutang, rk.totalDisetor].map(csvEscape).join(","));
     lines.push("");
   });
+  const p23 = pph23DipotongTahun(tahun);
+  if (p23.rows.length) {
+    lines.push(csvEscape(`PPh Pasal 23 dipotong klien ${tahun} (tidak final)`));
+    lines.push(["Tanggal", "Masa", "Atas NPWP", "Keterangan", "PPh 23"].join(","));
+    p23.rows.forEach(t => lines.push([t.tanggal, t.pajakMasa || "", wpPajakTxn(t) === "pribadi" ? "Pribadi" : "CV", t.keterangan || "", t.jumlah || 0].map(csvEscape).join(",")));
+    lines.push(["Total", "", "", "", p23.total].map(csvEscape).join(","));
+  }
   downloadFile(`rekap_pph_final_${tahun}.csv`, lines.join("\n"), "text/csv");
 });
 
