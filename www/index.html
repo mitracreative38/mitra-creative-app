@@ -520,6 +520,7 @@
       <div class="subtabs">
         <button class="subtab-item active" data-subtab="labarugi" data-subtab-page="lk">Laba Rugi</button>
         <button class="subtab-item" data-subtab="neraca" data-subtab-page="lk">Neraca (Ringkasan)</button>
+        <button class="subtab-item" data-subtab="bukubesar" data-subtab-page="lk">Buku Besar</button>
         <button class="subtab-item" data-subtab="proyeksi" data-subtab-page="lk">Proyeksi Arus Kas</button>
         <button class="subtab-item" data-subtab="tutupbuku" data-subtab-page="lk">Tutup Buku</button>
         <button class="subtab-item" data-subtab="pajak" data-subtab-page="lk">Pajak &amp; SPT Tahunan</button>
@@ -683,6 +684,44 @@
           <h3>Modal / Ekuitas Pemilik</h3>
           <div class="summary-rows">
             <div class="summary-row total"><span>Total Modal (Aset &minus; Kewajiban)</span><strong id="nr_modal">Rp 0</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="subtab-panel" id="lk_bukubesarPanel">
+        <div class="panel">
+          <h3>Buku Besar</h3>
+          <p class="muted" style="font-size:12.5px;">Disusun otomatis dari semua transaksi Kas Perusahaan (pembukuan berpasangan): setiap uang masuk = <strong>Kas & Bank</strong> bertambah (debit) dan akun kategorinya di kredit; setiap uang keluar = akun kategorinya di debit dan Kas & Bank berkurang (kredit). Tidak perlu input ulang.</p>
+          <div class="form-grid">
+            <div class="field"><label>Akun</label><select id="bb_akun"></select></div>
+            <div class="field"><label>Dari</label><input type="date" id="bb_mulai"></div>
+            <div class="field"><label>Sampai</label><input type="date" id="bb_selesai"></div>
+            <div class="field"><label>Cari keterangan</label><input type="search" id="bb_cari" placeholder="mis. KLA, semen, Zaedun"></div>
+          </div>
+          <div class="modal-actions" style="justify-content:flex-start; gap:10px; flex-wrap:wrap; margin-top:6px;">
+            <button class="btn-primary" id="bb_printBtn">🖨️ Cetak Buku Besar</button>
+            <button class="btn-ghost" id="bb_excelBtn">📊 Excel (semua akun + Neraca Saldo)</button>
+          </div>
+          <div class="summary-rows" id="bb_ringkas" style="margin-top:10px;"></div>
+        </div>
+        <div class="panel">
+          <h3 id="bb_judul">Rincian Akun</h3>
+          <div class="table-wrap">
+            <table class="tbl" id="bb_table">
+              <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Akun Lawan</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Neraca Saldo (Trial Balance)</h3>
+          <p class="muted" style="font-size:12px;">Ringkasan semua akun pada periode terpilih. Total debit harus sama dengan total kredit, dan saldo akhir sisi debit harus sama dengan sisi kredit. Klik nama akun untuk melihat rinciannya.</p>
+          <p id="bb_peringatan" style="display:none; font-size:12.5px; font-weight:600; color: var(--danger, #b91c1c);"></p>
+          <div class="table-wrap">
+            <table class="tbl" id="bb_neracaSaldoTable">
+              <thead><tr><th>Kode</th><th>Akun</th><th class="num">Saldo Awal</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo Akhir</th></tr></thead>
+              <tbody></tbody>
+            </table>
           </div>
         </div>
       </div>
